@@ -52,6 +52,10 @@ class ClaudeSession(
     var done: Boolean = false
         internal set
 
+    /** Starred by the user to stand out among the other sessions; purely a visual marker, like [done]. */
+    var favorite: Boolean = false
+        internal set
+
     var terminal: EmbeddedTerminal? = null
         private set
 

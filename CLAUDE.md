@@ -43,7 +43,7 @@ Package `dev.claudegrid`:
 - **`session/ClaudeSession`**: one session (UUID pane id, `conversationId`, name, workDir, `autoName`) owning its terminal; disposed via `Disposer`.
 - **`session/ConversationTracker`**: learns each pane's current conversation id from a `SessionStart` hook (see below).
 - **`ui/GridPanel`**: builds nested `JBSplitter`s from the session list and `LayoutMode`. A rebuild creates new splitters only and **re-parents existing `SessionPane`s**; never recreate or dispose a terminal widget to change layout, because that kills the running `claude` process. Maximize hides other panes without disposing them. Also tracks the focused pane via the AWT focus owner. Reordering: dragging a pane header onto another pane calls `ClaudeSessionManager.move` (plain mouse listeners on the header, no Swing DnD); the order of `sessions` is the grid order and is persisted.
-- **`ui/SessionPane`**: header (name, done, reload, minimize, maximize, close; double-click to rename, drag to reorder) plus the embedded terminal component.
+- **`ui/SessionPane`**: header (name, favorite, done, reload, minimize, maximize, close; double-click to rename, drag to reorder) plus the embedded terminal component.
 - **`ui/SessionDock`**: strip below the grid with a chip per minimized session (click restores, right-click for Restore/Rename/Close).
 - **`ui/ClaudeGridToolWindowFactory`**: the only grid host. Only one host may exist at a time since hosts re-parent the same terminal components (the earlier editor-tab host was removed, see commit 7f286aa).
 - **`state/ClaudeGridState`**: `SimplePersistentStateComponent` stored in the workspace file: open sessions, recently closed sessions (with grid position, capped at `MAX_CLOSED`), layout, splitter proportions keyed by `"<layout>:<count>:<path>"`, and the claude command. Restore happens lazily when the grid is first opened, not at IDE startup.
@@ -60,6 +60,10 @@ Package `dev.claudegrid`:
 ### Done mark
 
 `ClaudeSession.done` is a manual, purely visual flag ("this session is resolved"): a green check next to the pane name and on the dock chip, toggled via the header button, the chip's context menu or `ClaudeGrid.ToggleDone`. Only the user changes it (Claude's activity never clears it); it is persisted and survives restart, reload and close/reopen.
+
+### Favorite mark
+
+`ClaudeSession.favorite` works like the done mark and is independent of it: a manual, purely visual star to make a session stand out (its pane gets a tinted header and a gold border unless it has the focus border, its dock chip a gold border), toggled via the header button, the chip's context menu or `ClaudeGrid.ToggleFavorite`, persisted and kept across restart, reload and close/reopen. `SessionPane.markIcon` combines star and check wherever a session has a single icon slot (pane name, resume menu, closed lists); on a dock chip the star sits next to the status icon.
 
 ### Terminal API (Reworked Terminal, `@ApiStatus.Experimental`)
 

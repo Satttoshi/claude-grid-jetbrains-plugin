@@ -25,7 +25,7 @@ interface ClaudeGridListener {
     /** Sessions were added/removed, or layout/maximize changed: the grid must rebuild its splitters. */
     fun structureChanged() {}
 
-    /** A session's name, busy state, attention flag or done mark changed. */
+    /** A session's name, busy state, attention flag, done mark or favorite mark changed. */
     fun sessionUpdated(session: ClaudeSession) {}
 
     /** Move keyboard focus to this session's terminal. */
@@ -108,6 +108,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             }
             session.autoName = s.autoName
             session.done = s.done
+            session.favorite = s.favorite
         }
         if (_sessions.isNotEmpty()) publisher.structureChanged()
     }
@@ -147,6 +148,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         )
         session.autoName = closed.autoName
         session.done = closed.done
+        session.favorite = closed.favorite
         showStarted(session)
         return session
     }
@@ -337,6 +339,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             it.autoName = session.autoName
             it.minimized = session.minimized
             it.done = session.done
+            it.favorite = session.favorite
         }
         // Kill the old process first so the old and the new claude never write the same conversation at once.
         _sessions.removeAt(position)
@@ -412,6 +415,16 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
     fun toggleDone(session: ClaudeSession) = setDone(session, !session.done)
 
+    /** Stars the session (or not) so it stands out; like the done mark, only the user changes this. */
+    fun setFavorite(session: ClaudeSession, favorite: Boolean) {
+        if (session !in _sessions || session.favorite == favorite) return
+        session.favorite = favorite
+        persistSessions()
+        publisher.sessionUpdated(session)
+    }
+
+    fun toggleFavorite(session: ClaudeSession) = setFavorite(session, !session.favorite)
+
     fun toggleMaximize(session: ClaudeSession) {
         maximizedId = if (maximizedId == session.id) null else session.id
         publisher.structureChanged()
@@ -477,6 +490,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         it.pickOnResume = conversationId == null
         it.minimized = minimized
         it.done = done
+        it.favorite = favorite
     }
 
     override fun dispose() {

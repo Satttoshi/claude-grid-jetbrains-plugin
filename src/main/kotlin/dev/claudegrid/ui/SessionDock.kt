@@ -50,7 +50,6 @@ class SessionDock(private val project: Project) : JPanel(WrapLayout(FlowLayout.L
 
     private inner class Chip(val session: ClaudeSession) : JBLabel() {
         init {
-            border = JBUI.Borders.compound(RoundedLineBorder(JBColor.border(), JBUI.scale(10)), JBUI.Borders.empty(2, 8))
             iconTextGap = JBUI.scale(5)
             addMouseListener(object : MouseAdapter() {
                 override fun mousePressed(e: MouseEvent) = maybePopup(e)
@@ -75,6 +74,11 @@ class SessionDock(private val project: Project) : JPanel(WrapLayout(FlowLayout.L
                 add(JMenuItem(if (session.done) "Mark as Not Done" else "Mark as Done", AllIcons.Actions.Checked).apply {
                     addActionListener { manager.toggleDone(session) }
                 })
+                add(JMenuItem(
+                    if (session.favorite) SessionPane.NOT_FAVORITE_TOOLTIP else SessionPane.FAVORITE_TOOLTIP, SessionPane.FAVORITE_ICON,
+                ).apply {
+                    addActionListener { manager.toggleFavorite(session) }
+                })
                 addSeparator()
                 add(JMenuItem("Close", AllIcons.Actions.Close).apply { addActionListener { manager.close(session) } })
             }.show(e.component, e.x, e.y)
@@ -82,11 +86,19 @@ class SessionDock(private val project: Project) : JPanel(WrapLayout(FlowLayout.L
 
         fun refresh() {
             text = session.name
-            icon = when {
+            val outline = if (session.favorite) SessionPane.FAVORITE_BORDER_COLOR else JBColor.border()
+            border = JBUI.Borders.compound(RoundedLineBorder(outline, JBUI.scale(10)), JBUI.Borders.empty(2, 8))
+            val status = when {
                 session.busy -> AnimatedIcon.Default.INSTANCE
                 session.needsAttention -> AttentionDot
                 session.done -> SessionPane.DONE_ICON
                 else -> null
+            }
+            // The star of a favorite stays visible next to whatever Claude is doing.
+            icon = when {
+                !session.favorite -> status
+                status == null -> SessionPane.FAVORITE_ICON
+                else -> SessionPane.iconRow(SessionPane.FAVORITE_ICON, status)
             }
             font = font.deriveFont(if (session.needsAttention) Font.BOLD else Font.PLAIN)
             foreground = if (session.isDormant) UIUtil.getContextHelpForeground() else UIUtil.getLabelForeground()
@@ -95,7 +107,7 @@ class SessionDock(private val project: Project) : JPanel(WrapLayout(FlowLayout.L
                 session.busy -> "Claude is working; click to restore."
                 session.needsAttention -> "Claude finished while minimized; click to restore."
                 else -> "Running; click to restore."
-            } + (if (session.done) " Marked as done." else "") + " (right-click for more)"
+            } + (if (session.favorite) " Favorite." else "") + (if (session.done) " Marked as done." else "") + " (right-click for more)"
         }
     }
 

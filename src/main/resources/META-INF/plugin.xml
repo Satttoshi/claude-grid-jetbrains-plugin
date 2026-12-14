@@ -15,6 +15,7 @@
           <li>Minimize sessions to a dock below the grid: they keep running and come back instantly, with a
               spinner while Claude works and a dot when it finished.</li>
           <li>Mark a session as done to see at a glance which ones are resolved.</li>
+          <li>Star a session as a favorite to make it stand out in the grid, the dock and the closed list.</li>
           <li>Reload a session to pick up changed settings or MCP servers; it restarts Claude and resumes the same conversation.</li>
           <li>Reopen recently closed sessions, or resume any conversation through Claude's picker.</li>
         </ul>
@@ -67,6 +68,12 @@
                 description="Mark the focused session as done (resolved), or remove the mark"
                 icon="AllIcons.Actions.Checked">
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift D"/>
+        </action>
+        <action id="ClaudeGrid.ToggleFavorite" class="dev.claudegrid.actions.ToggleFavoriteAction"
+                text="Add Claude Session to Favorites"
+                description="Star the focused session as a favorite, or remove the star"
+                icon="AllIcons.Nodes.Favorite">
+            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift F"/>
         </action>
         <action id="ClaudeGrid.ToggleMaximize" class="dev.claudegrid.actions.ToggleMaximizeAction"
                 text="Maximize / Restore Pane" description="Toggle the focused pane to fill the grid"

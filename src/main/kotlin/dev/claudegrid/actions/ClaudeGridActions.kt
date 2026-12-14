@@ -119,6 +119,19 @@ class ToggleDoneAction : ClaudeGridAction() {
     }
 }
 
+class ToggleFavoriteAction : ClaudeGridAction() {
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.presentation.text =
+            if (e.manager?.focusedSession?.favorite == true) "Remove Claude Session from Favorites" else "Add Claude Session to Favorites"
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val manager = e.manager ?: return
+        manager.focusedSession?.let(manager::toggleFavorite)
+    }
+}
+
 class FocusNextAction : ClaudeGridAction() {
     override fun actionPerformed(e: AnActionEvent) {
         e.manager?.focusNext(1)
@@ -275,7 +288,7 @@ private class RestoreMinimizedAction(private val session: ClaudeSession) : DumbA
     init {
         templatePresentation.setText(session.name, false)
         templatePresentation.description = session.workDir
-        templatePresentation.icon = if (session.done) SessionPane.DONE_ICON else AllIcons.General.HideToolWindow
+        templatePresentation.icon = SessionPane.markIcon(session.favorite, session.done) ?: AllIcons.General.HideToolWindow
         templatePresentation.putClientProperty(
             ActionUtil.SECONDARY_TEXT,
             when {
@@ -303,8 +316,8 @@ private class ResumeClosedAction(
     init {
         templatePresentation.setText(s.name ?: "Claude", false)
         templatePresentation.description = s.workDir
-        // An empty icon keeps the names aligned with those of the sessions marked as done.
-        templatePresentation.icon = if (s.done) SessionPane.DONE_ICON else EmptyIcon.ICON_16
+        // An empty icon keeps the names aligned with those of the sessions marked as favorite or done.
+        templatePresentation.icon = SessionPane.markIcon(s.favorite, s.done) ?: EmptyIcon.ICON_16
         templatePresentation.putClientProperty(ActionUtil.SECONDARY_TEXT, secondaryText)
     }
 

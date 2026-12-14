@@ -204,8 +204,12 @@ class GridPanel(private val project: Project) : JPanel(BorderLayout()), Disposab
                 val row = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                     isOpaque = false
                     add(ActionLink(s.name ?: "Claude") { manager.reopen(id) }.apply {
-                        setIcon(if (s.done) SessionPane.DONE_ICON else AllIcons.Vcs.History)
-                        toolTipText = if (s.done) "Marked as done; resume this conversation" else "Resume this conversation"
+                        setIcon(SessionPane.markIcon(s.favorite, s.done) ?: AllIcons.Vcs.History)
+                        toolTipText = listOfNotNull(
+                            "favorite".takeIf { s.favorite },
+                            "marked as done".takeIf { s.done },
+                            "resume this conversation",
+                        ).joinToString("; ").replaceFirstChar { it.uppercase() }
                     }, BorderLayout.WEST)
                     add(JBLabel(describeClosedSession(s)).apply { foreground = UIUtil.getContextHelpForeground() }, BorderLayout.CENTER)
                 }

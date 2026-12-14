@@ -111,6 +111,7 @@ class ClaudeGridTerminalAllowedActions : TerminalAllowedActionsProvider {
         "ClaudeGrid.ToggleMaximize",
         "ClaudeGrid.Minimize",
         "ClaudeGrid.ToggleDone",
+        "ClaudeGrid.ToggleFavorite",
         "ClaudeGrid.FocusNext",
         "ClaudeGrid.FocusPrevious",
         "ClaudeGrid.MovePaneForward",
