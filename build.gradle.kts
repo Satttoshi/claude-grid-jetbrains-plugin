@@ -51,6 +51,16 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>0.6.0</h3>
+            <ul>
+              <li>Star a session as a favorite: a star button in the pane header (or the dock chip's context menu)
+                  highlights the pane and shows a star on its dock chip and in the closed lists. The mark is kept
+                  across restarts, reloads and close/reopen.</li>
+              <li>Sessions closed without a conversation (opened and closed, or closed right after
+                  <code>/clear</code>) no longer show up in the recently closed list. Empty entries left by earlier
+                  versions are removed.</li>
+              <li>Starting, reloading or reopening a session no longer reports an IDE error.</li>
+            </ul>
             <h3>0.5.1</h3>
             <ul>
               <li>Windows: resuming, reloading and reopening a session now works in PowerShell (including Windows
