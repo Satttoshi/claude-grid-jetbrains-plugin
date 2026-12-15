@@ -55,7 +55,7 @@ Package `dev.claudegrid`:
 - **Minimized**: the session stays in the manager's list with `minimized = true`; `GridPanel` tiles only `visibleSessions` and keeps the pane (and the running terminal) for when it is restored to its old slot. Focus Next/Previous skips minimized sessions.
 - After an IDE restart a minimized session is restored **dormant** (`ClaudeSession.terminal == null`) and only runs `claude --resume` when first restored. Visible sessions always have a terminal.
 - The dock chip reflects Claude's title glyph: a spinner while working (`busy`), a dot when Claude finished while minimized (`needsAttention`).
-- **Closed**: terminated and parked in "Recently closed" (resume via `--resume`).
+- **Closed**: terminated and parked in "Recently closed" (resume via `--resume`). A session with nothing to come back to is dropped instead (`ClaudeSessionManager.worthKeeping`): it is kept only if the user named or marked it, Claude is working in it, or its transcript (the `transcript_path` of the hook input, see `ConversationTracker.hasMessages`) contains an answer. Claude Code writes no transcript before the first prompt, and after `/clear` only the command itself. Entries parked by versions up to 0.5.1 are cleaned once the grid opens (`pruneEmptyClosed`): only unmarked ones still named `CLAUDE <n>` whose transcript is known to be empty; named entries stay even if Claude has deleted their transcript.
 
 ### Done mark
 

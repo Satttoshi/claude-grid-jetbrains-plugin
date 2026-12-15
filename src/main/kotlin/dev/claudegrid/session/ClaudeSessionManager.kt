@@ -95,6 +95,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     fun restoreIfNeeded() {
         if (restored) return
         restored = true
+        pruneEmptyClosed()
         for (s in state.sessions.toList()) {
             val id = s.id ?: continue
             val name = s.name ?: nextDefaultName()
@@ -209,6 +210,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         val cmd = (state.claudeCommand?.takeIf { it.isNotBlank() } ?: "claude") +
             " --settings " + shell.quote(ConversationTracker.settingsFile.toString())
         val conversation = session.conversationId
+        session.pristine = !resume && conversation != null
         terminal.executeCommand(
             when {
                 conversation == null -> "$cmd --resume"
@@ -259,6 +261,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         if (busy == session.busy) return
         if (session.busy && !busy && session.minimized) session.needsAttention = true
         session.busy = busy
+        if (busy) session.pristine = false
         publisher.sessionUpdated(session)
     }
 
@@ -354,7 +357,10 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         }
     }
 
-    /** Terminates the session and parks it in "Recently closed" so it can be resumed later. */
+    /**
+     * Terminates the session and parks it in "Recently closed" so it can be resumed later. A session with nothing to
+     * come back to (see [worthKeeping]) is dropped instead, so merely opened panes do not pile up in the history.
+     */
     fun close(session: ClaudeSession) {
         val position = _sessions.indexOf(session)
         if (position < 0) return
@@ -363,11 +369,24 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         if (maximizedId == session.id) maximizedId = null
         if (focusedId == session.id) focusedId = visibleSessions.firstOrNull()?.id
         persistSessions()
-        park(session, position)
+        val keep = worthKeeping(session)
+        if (keep) park(session, position) else ConversationTracker.forget(session.id)
         Disposer.dispose(session)
         publisher.structureChanged()
         focusedSession?.let { publisher.focusRequested(it) }
-        notifyClosed(session)
+        if (keep) notifyClosed(session)
+    }
+
+    /**
+     * Whether a closed session belongs in the history: the user named or marked it, Claude is working in it, or its
+     * conversation has messages. Without a report from its claude (closed right after opening, or the hook cannot
+     * run), only a pane that was started new and never worked in counts as empty.
+     */
+    private fun worthKeeping(session: ClaudeSession): Boolean = when {
+        !session.autoName || session.done || session.favorite || session.busy -> true
+        // Started via Claude's picker and no conversation was picked: reopening would only show the picker again.
+        session.conversationId == null -> false
+        else -> ConversationTracker.hasMessages(session.id) ?: !session.pristine
     }
 
     private fun park(session: ClaudeSession, position: Int) {
@@ -378,6 +397,22 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         val all = listOf(entry) + state.closed.filter { it.id != session.id }
         all.drop(ClaudeGridState.MAX_CLOSED).forEach { s -> s.id?.let(ConversationTracker::forget) }
         state.closed = all.take(ClaudeGridState.MAX_CLOSED).toMutableList()
+    }
+
+    /**
+     * Drops closed sessions that were parked while empty ones were still kept (up to 0.5.1): never named by Claude
+     * or the user, unmarked, and without messages or a conversation to resume. Entries whose transcript is unknown
+     * stay, and so does every named one, even if Claude has deleted its transcript since.
+     */
+    internal fun pruneEmptyClosed() {
+        val empty = state.closed.filter { s ->
+            val id = s.id ?: return@filter false
+            s.autoName && !s.done && !s.favorite && DEFAULT_NAME.matches(s.name.orEmpty()) &&
+                (knownConversation(id, s) == null || ConversationTracker.hasMessages(id) == false)
+        }.mapNotNullTo(mutableSetOf()) { it.id }
+        if (empty.isEmpty()) return
+        empty.forEach(ConversationTracker::forget)
+        state.closed = state.closed.filterTo(mutableListOf()) { it.id !in empty }
     }
 
     private fun notifyClosed(session: ClaudeSession) {

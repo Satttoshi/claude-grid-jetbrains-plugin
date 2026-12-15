@@ -1,5 +1,6 @@
 package dev.claudegrid.session
 
+import com.google.gson.JsonParser
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.logger
 import java.nio.file.Files
@@ -24,6 +25,10 @@ object ConversationTracker {
     private val LOG = logger<ConversationTracker>()
     private val UUID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private val SESSION_ID = Regex("\"session_id\"\\s*:\\s*\"([^\"]+)\"")
+    private val ASSISTANT_ENTRY = Regex("\"type\"\\s*:\\s*\"assistant\"")
+
+    /** Transcripts above this size are not searched for an answer; they hold a conversation for sure. */
+    private const val MAX_SCANNED_TRANSCRIPT = 256 * 1024L
 
     private val root: Path by lazy { PathManager.getSystemDir().resolve("claude-grid") }
     val dir: Path by lazy { root.resolve("conversations").also { Files.createDirectories(it) } }
@@ -49,6 +54,34 @@ object ConversationTracker {
             id
         } catch (e: Exception) {
             LOG.debug("Cannot read conversation id of pane $paneId", e)
+            null
+        }
+    }
+
+    /**
+     * Whether the conversation the pane's claude reported last holds anything to come back to, or null if that is
+     * unknown (claude has not reported yet, or its transcript location cannot be read).
+     *
+     * Claude Code creates a conversation's transcript only with the first prompt, so a pane that was merely opened has
+     * none. After `/clear` the new transcript exists but holds only bookkeeping and the command itself, so a
+     * conversation counts as started once it contains an answer of Claude.
+     */
+    fun hasMessages(paneId: String): Boolean? {
+        val file = dir.resolve("$paneId.json")
+        return try {
+            if (!Files.isRegularFile(file)) return null
+            val reported = JsonParser.parseString(Files.readString(file)).asJsonObject.get("transcript_path")
+            val transcript = Path.of(reported?.takeIf { it.isJsonPrimitive }?.asString ?: return null)
+            when {
+                Files.isRegularFile(transcript) ->
+                    Files.size(transcript) > MAX_SCANNED_TRANSCRIPT ||
+                        Files.lines(transcript).use { lines -> lines.anyMatch { ASSISTANT_ENTRY.containsMatchIn(it) } }
+                // No transcript in a known place: nothing was written. An unknown place may just be a path we cannot follow.
+                transcript.parent?.let { Files.isDirectory(it) } == true -> false
+                else -> null
+            }
+        } catch (e: Exception) {
+            LOG.debug("Cannot read transcript of pane $paneId", e)
             null
         }
     }

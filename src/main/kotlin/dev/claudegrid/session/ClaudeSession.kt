@@ -44,6 +44,12 @@ class ClaudeSession(
     var busy: Boolean = false
         internal set
 
+    /**
+     * Started as a new conversation in this pane object and Claude has not been seen working since: tells an unused
+     * pane from a used one while its claude has not reported a transcript yet.
+     */
+    internal var pristine: Boolean = false
+
     /** Claude finished while the session was minimized; cleared when it is restored. */
     var needsAttention: Boolean = false
         internal set
