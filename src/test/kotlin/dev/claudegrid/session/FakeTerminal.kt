@@ -4,9 +4,13 @@ import dev.claudegrid.compat.EmbeddedTerminal
 import javax.swing.JComponent
 import javax.swing.JPanel
 
-/** Stands in for the real terminal: records commands and lets tests fire title changes and termination. */
+/**
+ * Stands in for the real terminal: records commands and lets tests fire title changes and termination.
+ * With [shellKnown] false the shell is reported only by [reportShell], like the real terminal does it a moment later.
+ */
 class FakeTerminal(
-    val workDir: String, val name: String, val env: Map<String, String>, override val shellPath: String? = "/bin/zsh",
+    val workDir: String, val name: String, val env: Map<String, String>, val shellPath: String? = "/bin/zsh",
+    private val shellKnown: Boolean = true,
 ) : EmbeddedTerminal {
     override val component: JComponent = JPanel()
     override val preferredFocusableComponent: JComponent get() = component
@@ -15,8 +19,20 @@ class FakeTerminal(
     var disposed = false
         private set
 
+    private val shellCallbacks = mutableListOf<(String?) -> Unit>()
     private val titleCallbacks = mutableListOf<(String?) -> Unit>()
     private val terminatedCallbacks = mutableListOf<() -> Unit>()
+
+    override fun withShellPath(action: (String?) -> Unit) {
+        if (shellKnown) action(shellPath) else shellCallbacks += action
+    }
+
+    /** Simulates the shell lookup finishing; like the real terminal, a disposed one never reports. */
+    fun reportShell() {
+        val pending = shellCallbacks.toList()
+        shellCallbacks.clear()
+        if (!disposed) pending.forEach { it(shellPath) }
+    }
 
     override fun executeCommand(command: String) {
         commands += command

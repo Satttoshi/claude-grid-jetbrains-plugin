@@ -7,11 +7,12 @@ class LaunchCommandTest : BasePlatformTestCase() {
     private lateinit var manager: ClaudeSessionManager
     private val terminals = mutableListOf<FakeTerminal>()
     private var shellPath: String? = "/bin/zsh"
+    private var shellKnown = true
 
     override fun setUp() {
         super.setUp()
         manager = ClaudeSessionManager.getInstance(project)
-        manager.terminalFactory = { _, workDir, name, env -> FakeTerminal(workDir, name, env, shellPath).also { terminals += it } }
+        manager.terminalFactory = { _, workDir, name, env -> FakeTerminal(workDir, name, env, shellPath, shellKnown).also { terminals += it } }
     }
 
     override fun tearDown() {
@@ -47,6 +48,27 @@ class LaunchCommandTest : BasePlatformTestCase() {
             "claude --settings $settings --resume $id; if (-not \$?) { claude --settings $settings --session-id $id }",
             command,
         )
+    }
+
+    fun `test the command waits until the terminal reports its shell`() {
+        shellKnown = false
+        shellPath = "powershell.exe"
+        val session = manager.createSession()
+        assertEmpty(terminals.last().commands)
+
+        terminals.last().reportShell()
+        assertEquals(
+            "claude --settings '${ConversationTracker.settingsFile}' --session-id ${session.id}",
+            terminals.last().commands.single(),
+        )
+    }
+
+    fun `test a session closed before its shell is known runs nothing`() {
+        shellKnown = false
+        val session = manager.createSession()
+        manager.close(session)
+        terminals.last().reportShell()
+        assertEmpty(terminals.last().commands)
     }
 
     fun `test resume in cmd quotes with double quotes`() {

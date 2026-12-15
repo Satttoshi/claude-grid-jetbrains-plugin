@@ -11,9 +11,11 @@ import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTab
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
 import com.intellij.terminal.frontend.view.TerminalAllowedActionsProvider
 import com.intellij.terminal.frontend.view.TerminalViewSessionState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import org.jetbrains.plugins.terminal.TerminalProjectOptionsProvider
@@ -35,14 +37,17 @@ object TerminalCompat {
             .createTab()
         // Removes the tab from the Terminal tool window but keeps the process alive; tab.content owns the lifetime.
         manager.detachTab(tab)
-        return ReworkedTerminal(tab, shellPath(project))
+        return ReworkedTerminal(tab, project)
     }
 
-    /** The shell new terminal tabs start (Settings | Tools | Terminal | Shell path), or null if it cannot be told. */
-    private fun shellPath(project: Project): String? = try {
+    /**
+     * The shell new terminal tabs start (Settings | Tools | Terminal | Shell path), or null if it cannot be told.
+     * Must not be called on the EDT: the platform looks up the default shell in a blocking way.
+     */
+    internal fun shellPath(project: Project): String? = try {
         TerminalProjectOptionsProvider.getInstance(project).shellPath
     } catch (e: Exception) {
-        if (e is ControlFlowException) throw e
+        if (e is ControlFlowException || e is CancellationException) throw e
         LOG.debug("Cannot read the terminal's shell path", e)
         null
     }
@@ -56,8 +61,12 @@ interface EmbeddedTerminal : Disposable {
     val component: JComponent
     val preferredFocusableComponent: JComponent
 
-    /** The shell this terminal runs (may carry arguments), or null if unknown; decides how commands are spelled. */
-    val shellPath: String?
+    /**
+     * Calls [action] on the EDT with the shell this terminal runs (may carry arguments), or null if unknown; it
+     * decides how commands are spelled. Finding it out takes a moment off the EDT, so the call may come later, and
+     * never if the terminal is disposed first.
+     */
+    fun withShellPath(action: (String?) -> Unit)
 
     /** Queued until the shell has started. */
     fun executeCommand(command: String)
@@ -72,9 +81,16 @@ interface EmbeddedTerminal : Disposable {
     fun onApplicationTitleChanged(callback: (String?) -> Unit)
 }
 
-private class ReworkedTerminal(private val tab: TerminalToolWindowTab, override val shellPath: String?) : EmbeddedTerminal {
+private class ReworkedTerminal(private val tab: TerminalToolWindowTab, private val project: Project) : EmbeddedTerminal {
     override val component: JComponent get() = tab.view.component
     override val preferredFocusableComponent: JComponent get() = tab.view.preferredFocusableComponent
+
+    override fun withShellPath(action: (String?) -> Unit) {
+        tab.view.coroutineScope.launch {
+            val path = withContext(Dispatchers.IO) { TerminalCompat.shellPath(project) }
+            withContext(Dispatchers.EDT) { action(path) }
+        }
+    }
 
     override fun executeCommand(command: String) {
         tab.view.createSendTextBuilder().shouldExecute().send(command)

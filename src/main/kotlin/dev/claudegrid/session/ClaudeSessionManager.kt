@@ -205,20 +205,23 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         )
         val terminal = terminalFactory(project, session.workDir, session.name, env)
         session.attach(terminal)
-        // The command is typed into the user's shell, so it has to be spelled for that shell (e.g. no `||` in PowerShell 5.1).
-        val shell = ShellSyntax.of(terminal.shellPath)
-        val cmd = (state.claudeCommand?.takeIf { it.isNotBlank() } ?: "claude") +
-            " --settings " + shell.quote(ConversationTracker.settingsFile.toString())
         val conversation = session.conversationId
         session.pristine = !resume && conversation != null
-        terminal.executeCommand(
-            when {
-                conversation == null -> "$cmd --resume"
-                // --resume fails if the conversation was never written (no prompt sent yet); then start fresh with the same id.
-                resume -> shell.orElse("$cmd --resume $conversation", "$cmd --session-id $conversation")
-                else -> "$cmd --session-id $conversation"
-            }
-        )
+        // The command is typed into the user's shell, so it has to be spelled for that shell (e.g. no `||` in PowerShell 5.1).
+        // The terminal reports its shell a moment later; the command is queued until the shell has started anyway.
+        terminal.withShellPath { shellPath ->
+            val shell = ShellSyntax.of(shellPath)
+            val cmd = (state.claudeCommand?.takeIf { it.isNotBlank() } ?: "claude") +
+                " --settings " + shell.quote(ConversationTracker.settingsFile.toString())
+            terminal.executeCommand(
+                when {
+                    conversation == null -> "$cmd --resume"
+                    // --resume fails if the conversation was never written (no prompt sent yet); then start fresh with the same id.
+                    resume -> shell.orElse("$cmd --resume $conversation", "$cmd --session-id $conversation")
+                    else -> "$cmd --session-id $conversation"
+                }
+            )
+        }
         terminal.onApplicationTitleChanged { title ->
             if (session !in _sessions) return@onApplicationTitleChanged
             // Claude retitles the terminal on start, /resume and /clear: a good moment to look for a conversation switch.
