@@ -51,6 +51,12 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>0.9.0</h3>
+            <ul>
+              <li>Agents can continue closed sessions: they find one by its name or report and reopen it with a new prompt.
+                  Claude resumes the old conversation, so it still knows what it did. This also works for sessions you
+                  started yourself; Claude asks you before it reopens one, unless you allow it for good.</li>
+            </ul>
             <h3>0.8.0</h3>
             <ul>
               <li>Agents can work in parallel: a caller that sets <code>parallel</code> starts a session next to active
