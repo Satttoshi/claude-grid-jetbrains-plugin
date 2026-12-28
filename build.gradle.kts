@@ -51,6 +51,14 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>0.8.0</h3>
+            <ul>
+              <li>Agents can work in parallel: a caller that sets <code>parallel</code> starts a session next to active
+                  ones. Without it, one task still runs at a time.</li>
+              <li>You set how many agent sessions may be active at once, under "Parallel Agent Sessions" in the tool
+                  window's menu (3 by default, 1 rules out parallel work). A change takes effect at once.</li>
+              <li>Agents and connected tools can see the limit and how many more sessions can start.</li>
+            </ul>
             <h3>0.7.0</h3>
             <ul>
               <li>Let agents control the grid: Claude can open sessions for a list of tasks, wait for their results and
