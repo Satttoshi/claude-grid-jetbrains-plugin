@@ -178,8 +178,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     fun createWorker(spec: WorkerSpec): ClaudeSession {
         restoreIfNeeded()
         val id = UUID.randomUUID().toString()
-        // A leading dash would be read as an option of the claude command.
-        Files.writeString(ConversationTracker.promptFile(id), if (spec.prompt.startsWith("-")) " ${spec.prompt}" else spec.prompt)
+        writePrompt(id, spec.prompt)
         val workDir = project.basePath ?: System.getProperty("user.home")
         val session = start(id, spec.title, workDir, conversationId = id, resume = false) {
             it.autoName = false
@@ -187,11 +186,22 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             it.model = spec.model
             it.permissionMode = spec.permissionMode
         }
+        showWorker()
+        return session
+    }
+
+    /** The launch command and `get_task` read the prompt from this file. */
+    private fun writePrompt(id: String, prompt: String) {
+        // A leading dash would be read as an option of the claude command.
+        Files.writeString(ConversationTracker.promptFile(id), if (prompt.startsWith("-")) " $prompt" else prompt)
+    }
+
+    /** Shows a session a caller of the grid API started, without moving the focus. */
+    private fun showWorker() {
         // A maximized pane would hide the new one.
         maximizedId = null
         persistSessions()
         publisher.structureChanged()
-        return session
     }
 
     /** Submits [text] as the next prompt of an idle session. Returns false if its claude cannot take it right now. */
@@ -236,15 +246,43 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     fun reopen(id: String): ClaudeSession? {
         restoreIfNeeded()
         _sessions.find { it.id == id }?.let { restore(it); return it }
-        val closed = state.closed.find { it.id == id } ?: return null
-        state.closed = state.closed.filterTo(mutableListOf()) { it.id != id }
-        val session = start(
-            id, closed.name ?: nextDefaultName(), closed.workDir ?: project.basePath ?: return null,
-            knownConversation(id, closed), resume = true,
-            index = closed.position.takeIf { it >= 0 } ?: _sessions.size,
-        ) { it.adopt(closed) }
+        val session = resumeClosed(id) ?: return null
         showStarted(session)
         return session
+    }
+
+    /**
+     * Reopens a closed session for a caller of the grid API, whoever started it: it resumes its conversation, works on
+     * [prompt] right away and reports to [owner] from now on. The user keeps the focus they have. Its conversation has
+     * to be known (see [conversationOf]), because Claude's picker takes no prompt.
+     */
+    fun reopenAsWorker(id: String, owner: String, prompt: String): ClaudeSession? {
+        restoreIfNeeded()
+        if (state.closed.none { it.id == id }) return null
+        writePrompt(id, prompt)
+        val session = resumeClosed(id, newPrompt = true) {
+            it.owner = owner
+            // The old verdict is about the previous prompt.
+            it.report = null
+        } ?: return null
+        showWorker()
+        return session
+    }
+
+    /** The conversation a closed session resumes, or null if only Claude's picker can find it. */
+    internal fun conversationOf(closed: SessionState): String? = closed.id?.let { knownConversation(it, closed) }
+
+    private fun resumeClosed(id: String, newPrompt: Boolean = false, configure: (ClaudeSession) -> Unit = {}): ClaudeSession? {
+        val closed = state.closed.find { it.id == id } ?: return null
+        val workDir = closed.workDir ?: project.basePath ?: return null
+        state.closed = state.closed.filterTo(mutableListOf()) { it.id != id }
+        return start(
+            id, closed.name ?: nextDefaultName(), workDir, knownConversation(id, closed), resume = true,
+            index = closed.position.takeIf { it >= 0 } ?: _sessions.size, newPrompt = newPrompt,
+        ) {
+            it.adopt(closed)
+            configure(it)
+        }
     }
 
     fun reopenLast(): ClaudeSession? = state.closed.firstOrNull()?.id?.let(::reopen)
@@ -275,10 +313,10 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
     private fun start(
         id: String, name: String, workDir: String, conversationId: String?, resume: Boolean, index: Int = _sessions.size,
-        configure: (ClaudeSession) -> Unit = {},
+        newPrompt: Boolean = !resume, configure: (ClaudeSession) -> Unit = {},
     ): ClaudeSession {
         val session = add(ClaudeSession(id, name, workDir, conversationId).also(configure), index)
-        launch(session, resume)
+        launch(session, resume, newPrompt)
         return session
     }
 
@@ -290,9 +328,10 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
     /**
      * Starts the shell and `claude` for [session]: resumes its conversation if [resume], else starts it new;
-     * shows Claude's picker if the conversation is unknown.
+     * shows Claude's picker if the conversation is unknown. [newPrompt] tells that the session's prompt file, if it has
+     * one, is not part of the conversation yet, so Claude gets it when it resumes as well.
      */
-    private fun launch(session: ClaudeSession, resume: Boolean) {
+    private fun launch(session: ClaudeSession, resume: Boolean, newPrompt: Boolean = !resume) {
         val env = mapOf(
             ConversationTracker.PANE_ENV to session.id,
             ConversationTracker.DIR_ENV to ConversationTracker.dir.toString(),
@@ -302,7 +341,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         val conversation = session.conversationId
         session.pristine = !resume && conversation != null
         val prompt = ConversationTracker.promptFile(session.id).takeIf { Files.isRegularFile(it) }
-        session.awaitingPrompt = !resume && prompt != null
+        session.awaitingPrompt = newPrompt && prompt != null
         setStatus(session, SessionStatus.STARTING)
         // The command is typed into the user's shell, so it has to be spelled for that shell (e.g. no `||` in PowerShell 5.1).
         // The terminal reports its shell a moment later; the command is queued until the shell has started anyway.
@@ -310,14 +349,17 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             val shell = ShellSyntax.of(shellPath)
             val cmd = (state.claudeCommand?.takeIf { it.isNotBlank() } ?: "claude") +
                 options(session, shell)
-            // Without a conversation to resume, the first prompt was never accepted either: it goes with the fresh start.
-            val firstPrompt = prompt?.let { " " + (shell.contentOf(it.toString()) ?: shell.quote(ApiFiles.FETCH_TASK_PROMPT)) }.orEmpty()
+            val promptArgument = prompt?.let { " " + (shell.contentOf(it.toString()) ?: shell.quote(ApiFiles.FETCH_TASK_PROMPT)) }.orEmpty()
             terminal.executeCommand(
                 when {
                     conversation == null -> "$cmd --resume"
-                    // --resume fails if the conversation was never written (no prompt sent yet); then start fresh with the same id.
-                    resume -> shell.orElse("$cmd --resume $conversation", "$cmd --session-id $conversation$firstPrompt")
-                    else -> "$cmd --session-id $conversation$firstPrompt"
+                    // --resume fails if the conversation was never written (no prompt sent yet); then start fresh with the
+                    // same id. The prompt was never accepted either, so it goes with the fresh start.
+                    resume -> shell.orElse(
+                        "$cmd --resume $conversation" + if (newPrompt) promptArgument else "",
+                        "$cmd --session-id $conversation$promptArgument",
+                    )
+                    else -> "$cmd --session-id $conversation$promptArgument"
                 }
             )
         }

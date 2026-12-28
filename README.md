@@ -61,14 +61,17 @@ Every session in the grid then gets the `claude-grid` MCP server, so Claude can 
 | `watch_sessions` | For dashboards: wait for any change since a `revision`, then return all sessions |
 | `list_sessions`, `get_session` | Current status, report and Claude's last message; `list_sessions` also returns `parallel` with the `limit`, the `active` sessions and the `free` slots |
 | `send_message` | Follow-up prompt for an idle session |
+| `list_closed_sessions` | Find closed sessions, optionally by words in their name or report (`query`, `limit`) |
+| `reopen_session` | Resume a closed session's conversation and give it a new prompt (`id`, `prompt`, optional `parallel`) |
 | `close_session` | Close a session |
 
 A session started this way reports `done`, `blocked` or `failed` with a summary. If it is done, its pane moves to the dock for you to review; otherwise it stays open. The rules:
 
 - One task at a time by default: a second session is refused while one is still working or waiting for input, because they share the working copy.
 - With `parallel: true` a session starts next to active ones, up to the limit in the ⋮ menu under "Sessions Agents Can Run at Once" (1 to 8, 3 by default, 1 rules out parallel work). It can be set while "Let Agents Control the Grid" is on, and sessions you open yourself do not count. Only you can change the limit, which takes effect at once; follow-up prompts count towards it too. Parallel sessions still edit the same files, so use it for tasks that do not overlap.
-- Claude asks you before it creates, messages or closes a session, unless you allow it for good. Reading the status needs no confirmation.
-- A caller can only message or close sessions that were started through the API, never your own. Sessions started this way cannot start others, and `bypassPermissions` is not available.
+- Claude asks you before it creates, reopens, messages or closes a session, unless you allow it for good. Reading the status and the closed list needs no confirmation.
+- A caller can only message or close sessions that were started through the API, never your own open ones. Sessions started this way cannot start others, and `bypassPermissions` is not available.
+- Any closed session of the project can be reopened, including your own. From then on it counts as started by the caller: it reports to the caller, which can message and close it. Reopening is refused if Claude has deleted the conversation in the meantime.
 
 ### Status
 

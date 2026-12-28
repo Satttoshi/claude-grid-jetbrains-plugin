@@ -62,18 +62,18 @@ class ClaudeSession(
     var favorite: Boolean = false
         internal set
 
-    /** Who created this session through the grid API (a pane id or [EXTERNAL_OWNER]); null if the user did. */
+    /** Who created or last reopened this session through the grid API (a pane id or [EXTERNAL_OWNER]); null if only the user did. */
     var owner: String? = null
         internal set
 
-    /** Started through the grid API to work on one task and report back. */
+    /** Started or reopened through the grid API to work on one task and report back. */
     val isWorker: Boolean get() = owner != null
 
     /** Launch options of a worker, kept so a reload or restart starts it the same way. */
     internal var model: String? = null
     internal var permissionMode: String? = null
 
-    /** Started with a first prompt that Claude has not accepted yet: an idle title does not mean it is finished. */
+    /** Started or resumed with a prompt that Claude has not accepted yet: an idle title does not mean it is finished. */
     internal var awaitingPrompt: Boolean = false
 
     /** Claude ended its turn but background tasks will wake it up again. */

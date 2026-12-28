@@ -35,6 +35,8 @@ class GridApiTest : GridApiTestCase() {
         assertTrue(GridApi.CREATE_SESSION in instructions(Caller.External))
         // Claude Code cuts both off at this length.
         assertTrue(listOf(Caller.External, Caller.Pane(worker.id)).all { instructions(it).length < 2048 })
+        assertTrue(request(Caller.External, "tools/list").get()!!.getAsJsonObject("result").getAsJsonArray("tools")
+            .all { it.asJsonObject.string("description")!!.length < 2048 })
     }
 
     fun `test protocol basics`() {
@@ -387,6 +389,123 @@ class GridApiTest : GridApiTestCase() {
         assertTrue("not started by you" in failure(Caller.External, GridApi.CLOSE_SESSION, """{"id":"${mine.id}"}"""))
         assertEquals("closed", call(Caller.Pane(mine.id), GridApi.CLOSE_SESSION, arguments).string("status"))
         assertSameElements(manager.sessions, mine, other)
+    }
+
+    /** A session of the user that is closed again. */
+    private fun closedByUser(name: String = "Login page"): String {
+        val session = manager.createSession()
+        manager.rename(session, name)
+        manager.close(session)
+        return session.id
+    }
+
+    fun `test a closed session of the user is reopened with a new prompt`() {
+        val id = closedByUser()
+        val mine = manager.createSession()
+        val answer = call(Caller.Pane(mine.id), GridApi.REOPEN_SESSION, """{"id":"$id","prompt":"The API changed"}""")
+        assertEquals("starting", answer.string("status"))
+        assertEquals(mine.id, answer.string("startedBy"))
+        val command = terminals.last().commands.single()
+        assertTrue(command, " --resume $id \"\$(cat '${ConversationTracker.promptFile(id)}')\" || " in command)
+        assertTrue(command, "--mcp-config" in command)
+        assertEquals("The API changed", call(Caller.Pane(id), GridApi.GET_TASK).string("task"))
+        assertEquals(mine.id, manager.focusedId)
+        assertEmpty(manager.closedSessions)
+
+        // The idle title Claude shows before it takes the prompt must not look like a finished turn.
+        val session = manager.sessions.single { it.id == id }
+        terminals.last().setTitle("✳ Login page")
+        assertEquals(SessionStatus.STARTING, session.status)
+        val waiting = callLater(Caller.Pane(mine.id), GridApi.WAIT_FOR_SESSIONS, """{"ids":["$id"]}""")
+        finish(session, "blocked")
+        assertEquals("blocked", result(waiting).getAsJsonArray("sessions").single().asJsonObject.getAsJsonObject("report").string("outcome"))
+
+        // Claude has the prompt now, so a reload must not send it again.
+        manager.reload(session)
+        assertTrue(" --resume $id || " in terminals.last().commands.single())
+        assertEquals("closed", call(Caller.Pane(mine.id), GridApi.CLOSE_SESSION, """{"id":"$id"}""").string("status"))
+    }
+
+    fun `test a reopened worker keeps its options but not its report`() {
+        val worker = createWorker(extra = ""","model":"sonnet"""").also { finish(it, "blocked") }
+        manager.close(worker)
+        shellPath = "powershell.exe"
+        val answer = call(Caller.External, GridApi.REOPEN_SESSION, """{"id":"${worker.id}","prompt":"You have access now"}""")
+        assertNull(answer.get("report"))
+        assertEquals("Fix jump", answer.string("name"))
+        val command = terminals.last().commands.single()
+        assertTrue(command, "--model 'sonnet' --resume ${worker.id} '${ApiFiles.FETCH_TASK_PROMPT}'; if" in command)
+        assertEquals("You have access now", call(Caller.Pane(worker.id), GridApi.GET_TASK).string("task"))
+    }
+
+    fun `test reopening respects the parallel limit`() {
+        val id = closedByUser()
+        val active = createWorker()
+        assertTrue(active.id in failure(Caller.External, GridApi.REOPEN_SESSION, """{"id":"$id","prompt":"P"}"""))
+        val parallel = """{"id":"$id","prompt":"P","parallel":true}"""
+        manager.maxParallel = 1
+        assertTrue("at most 1" in failure(Caller.External, GridApi.REOPEN_SESSION, parallel))
+        assertEquals(id, manager.closedSessions.single().id)
+        manager.maxParallel = 2
+        call(Caller.External, GridApi.REOPEN_SESSION, parallel)
+        assertEquals(2, manager.sessions.size)
+    }
+
+    fun `test what cannot be reopened`() {
+        fun reopen(id: String) = failure(Caller.External, GridApi.REOPEN_SESSION, """{"id":"$id","prompt":"P"}""")
+        assertTrue("No closed session" in reopen("nope"))
+        val open = manager.createSession()
+        assertTrue("not closed" in reopen(open.id))
+        val closed = closedByUser()
+        assertTrue("prompt" in failure(Caller.External, GridApi.REOPEN_SESSION, """{"id":"$closed"}"""))
+        assertTrue(GridApi.REOPEN_SESSION in failure(Caller.External, GridApi.SEND_MESSAGE, """{"id":"$closed","message":"M"}"""))
+        manager.agentControl = false
+        assertTrue("switched off" in reopen(closed))
+        manager.agentControl = true
+
+        // Started via Claude's picker, which never reported what the user picked.
+        val picked = manager.createSession(pickFromClaude = true)
+        manager.setDone(picked, true)
+        manager.close(picked)
+        assertTrue("only the user" in reopen(picked.id))
+
+        val transcripts = Files.createTempDirectory("claude-grid-transcripts")
+        fun report(pane: String, conversation: String) {
+            Files.writeString(ConversationTracker.dir.resolve("$pane.json"), json {
+                addProperty("session_id", conversation)
+                addProperty("transcript_path", transcripts.resolve("$conversation.jsonl").toString())
+            }.toString())
+        }
+        try {
+            // Claude has deleted the conversation.
+            val gone = closedByUser().also { report(it, it) }
+            assertTrue(GridApi.CREATE_SESSION in reopen(gone))
+            // The user resumed the conversation in another pane.
+            val moved = closedByUser().also { report(it, open.id) }
+            assertTrue(open.id in reopen(moved))
+        } finally {
+            transcripts.toFile().deleteRecursively()
+        }
+        assertEquals(listOf(open), manager.sessions)
+    }
+
+    fun `test closed sessions can be searched`() {
+        val login = closedByUser()
+        val worker = createWorker()
+        manager.report(worker, Outcome.DONE, "Jump works. " + "x".repeat(1000))
+        manager.close(worker)
+        fun find(arguments: String) = call(Caller.External, GridApi.LIST_CLOSED_SESSIONS, arguments)
+        fun ids(answer: JsonObject) = answer.getAsJsonArray("sessions").map { it.asJsonObject.string("id") }
+        assertEquals(listOf(worker.id, login), ids(find("{}")))
+        assertEquals(listOf(login), ids(find("""{"query":"page LOGIN"}""")))
+        assertEmpty(ids(find("""{"query":"login jump"}""")))
+        find("""{"limit":1}""").let {
+            assertEquals(2, it.get("total").asInt)
+            assertEquals(listOf(worker.id), ids(it))
+        }
+        val summary = find("""{"query":"works"}""").getAsJsonArray("sessions").single().asJsonObject.getAsJsonObject("report").string("summary")!!
+        assertTrue(summary, summary.startsWith("Jump works.") && summary.length < 400)
+        assertTrue("limit" in failure(Caller.External, GridApi.LIST_CLOSED_SESSIONS, """{"limit":"all"}"""))
     }
 
     fun `test the report survives reload, close and reopen`() {

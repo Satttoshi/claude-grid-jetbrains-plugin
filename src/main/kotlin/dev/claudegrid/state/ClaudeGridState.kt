@@ -33,7 +33,7 @@ class SessionState : BaseState() {
     var done by property(false)
     /** The user starred the session; kept when it is closed and reopened. */
     var favorite by property(false)
-    /** Only for sessions started through the grid API: who started them, how, and what they reported. */
+    /** Only for sessions started or reopened through the grid API: who did it, how, and what they reported. */
     var owner by string()
     var model by string()
     var permissionMode by string()

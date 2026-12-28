@@ -125,7 +125,9 @@ internal class GridApi(private val project: Project) : Disposable {
     /** A pane controls only the sessions it started; the external controller those of every caller, never the user's own. */
     private fun controlled(caller: Caller, arguments: JsonObject): ClaudeSession {
         val id = required(arguments, "id")
-        val session = manager.sessions.find { it.id == id } ?: throw ToolException("No open session has the id $id")
+        val session = manager.sessions.find { it.id == id } ?: throw ToolException(
+            if (manager.closedSessions.any { it.id == id }) "This session is closed; $REOPEN_SESSION opens it again" else "No open session has the id $id"
+        )
         val allowed = when (caller) {
             is Caller.Pane -> session.owner == caller.id
             Caller.External -> session.isWorker
@@ -147,7 +149,7 @@ internal class GridApi(private val project: Project) : Disposable {
                 "prompt":{"type":"string","description":"The complete task. The session knows nothing about this conversation, so include all context, the acceptance criteria and how to verify the result."},
                 "model":{"type":"string","description":"Model alias or id, e.g. sonnet. Default: the user's default."},
                 "permissionMode":{"type":"string","enum":["default","acceptEdits","plan","auto"],"description":"How the session asks for permissions. Default: the user's default."},
-                "parallel":{"type":"boolean","description":"Default false. Set it to true to start the session next to active ones, up to the limit the user set. Only for independent tasks that change different files: all sessions edit the same working copy."}
+                "parallel":{"type":"boolean","description":"$PARALLEL_ARGUMENT"}
                 },"required":["title","prompt"]}""",
         ) { caller, arguments -> createSession(caller, arguments) },
         GridTool(
@@ -160,6 +162,16 @@ internal class GridApi(private val project: Project) : Disposable {
             "Get one session including its report and Claude's last message. Also finds recently closed sessions. $STATUS_HELP",
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}""",
         ) { _, arguments -> CompletableFuture.completedFuture(describe(required(arguments, "id"))) },
+        GridTool(
+            LIST_CLOSED_SESSIONS,
+            "Find closed sessions of this project, most recent first, including those the user started. Returns how many match " +
+                "(total) and for each its id, name, when it was closed (statusSince) and the start of its report, if it has one; " +
+                "$GET_SESSION returns the whole report. Continue one with $REOPEN_SESSION.",
+            """{"type":"object","properties":{
+                "query":{"type":"string","description":"Only sessions whose name or report contains all of these words"},
+                "limit":{"type":"integer","minimum":1,"maximum":$MAX_CLOSED_LIMIT,"description":"Default $DEFAULT_CLOSED_LIMIT"}
+                }}""",
+        ) { _, arguments -> CompletableFuture.completedFuture(listClosed(arguments)) },
         GridTool(
             WAIT_FOR_SESSIONS,
             "Wait until at least one of the given sessions is settled: finished, needs input, failed or was closed. Returns all " +
@@ -192,8 +204,21 @@ internal class GridApi(private val project: Project) : Disposable {
             """{"type":"object","properties":{"id":{"type":"string"},"message":{"type":"string"}},"required":["id","message"]}""",
         ) { caller, arguments -> CompletableFuture.completedFuture(sendMessage(caller, arguments)) },
         GridTool(
+            REOPEN_SESSION,
+            "Reopen a closed session, also one the user started, and give it a new prompt. It resumes its old conversation, so it " +
+                "still knows what it did, and starts working at once. From then on it counts as started by you: it reports to you " +
+                "and you can message and close it. Use it to continue earlier work; for an unrelated task use $CREATE_SESSION. " +
+                "Refused while another session started by an agent is active, unless you set parallel. Returns the session; pass " +
+                "its id to $WAIT_FOR_SESSIONS to get the result.",
+            """{"type":"object","properties":{
+                "id":{"type":"string","description":"The id of the closed session, see $LIST_CLOSED_SESSIONS"},
+                "prompt":{"type":"string","description":"What to do now. The session remembers its own conversation but knows nothing about this one or what changed since it was closed, so include that context, the acceptance criteria and how to verify the result."},
+                "parallel":{"type":"boolean","description":"$PARALLEL_ARGUMENT"}
+                },"required":["id","prompt"]}""",
+        ) { caller, arguments -> CompletableFuture.completedFuture(reopenSession(caller, arguments)) },
+        GridTool(
             CLOSE_SESSION,
-            "Close a session you started, even if it is still working. The user can reopen it from the closed list.",
+            "Close a session you started, even if it is still working. $REOPEN_SESSION or the user can open it again.",
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}""",
         ) { caller, arguments ->
             val session = controlled(caller, arguments)
@@ -231,14 +256,48 @@ internal class GridApi(private val project: Project) : Disposable {
 
     private fun createSession(caller: Caller, arguments: JsonObject): CompletableFuture<JsonObject> {
         val title = required(arguments, "title").replace(Regex("\\s+"), " ").trim().take(MAX_TITLE)
-        val prompt = required(arguments, "prompt")
-        if (prompt.toByteArray().size > MAX_PROMPT_BYTES) throw ToolException("The prompt is too long; put the details into a file and refer to it")
+        val prompt = prompt(arguments)
         val model = arguments.string("model")
         if (model != null && !MODEL.matches(model)) throw ToolException("Not a model name: $model")
         val permissionMode = arguments.string("permissionMode")
         if (permissionMode != null && permissionMode !in PERMISSION_MODES) {
             throw ToolException("permissionMode must be one of ${PERMISSION_MODES.joinToString()}")
         }
+        checkFree(arguments)
+        ClaudeGridToolWindowFactory.reveal(project)
+        return CompletableFuture.completedFuture(describe(manager.createWorker(WorkerSpec(owner(caller), title, prompt, model, permissionMode)), true))
+    }
+
+    private fun reopenSession(caller: Caller, arguments: JsonObject): JsonObject {
+        val id = required(arguments, "id")
+        val prompt = prompt(arguments)
+        manager.restoreIfNeeded()
+        manager.sessions.find { it.id == id }?.let { throw ToolException("\"${it.name}\" is not closed (${it.status.id})") }
+        val closed = manager.closedSessions.find { it.id == id } ?: throw ToolException("No closed session has the id $id")
+        // Claude's picker would wait for the user, and it takes no prompt.
+        val conversation = manager.conversationOf(closed)
+            ?: throw ToolException("It is not known which conversation \"${closed.name}\" was in, so only the user can reopen it")
+        // Two claudes must not write the same conversation.
+        manager.sessions.find { it.conversationId == conversation }?.let {
+            throw ToolException("The conversation of \"${closed.name}\" is open in another session, \"${it.name}\" (${it.id})")
+        }
+        // Without its conversation the session would start from scratch and not know what the prompt is about.
+        if (ConversationTracker.hasMessages(id) == false) {
+            throw ToolException("Claude has no conversation of \"${closed.name}\" to resume (it deletes old ones); use $CREATE_SESSION with the full context")
+        }
+        checkFree(arguments)
+        ClaudeGridToolWindowFactory.reveal(project)
+        return describe(manager.reopenAsWorker(id, owner(caller), prompt) ?: throw ToolException("\"${closed.name}\" cannot be reopened"), true)
+    }
+
+    private fun owner(caller: Caller) = (caller as? Caller.Pane)?.id ?: EXTERNAL_OWNER
+
+    private fun prompt(arguments: JsonObject): String = required(arguments, "prompt").also {
+        if (it.toByteArray().size > MAX_PROMPT_BYTES) throw ToolException("The prompt is too long; put the details into a file and refer to it")
+    }
+
+    /** Refuses to start a session next to an active one unless the caller asks for that, and beyond the user's limit. */
+    private fun checkFree(arguments: JsonObject) {
         val parallel = boolean(arguments, "parallel") ?: false
         // Restored sessions count as well, so they have to be there first.
         manager.restoreIfNeeded()
@@ -249,9 +308,6 @@ internal class GridApi(private val project: Project) : Disposable {
             )
         }
         checkLimit()
-        ClaudeGridToolWindowFactory.reveal(project)
-        val owner = (caller as? Caller.Pane)?.id ?: EXTERNAL_OWNER
-        return CompletableFuture.completedFuture(describe(manager.createWorker(WorkerSpec(owner, title, prompt, model, permissionMode)), true))
     }
 
     private fun activeWorkers() = manager.sessions.filter { it.isWorker && it.status in ACTIVE }
@@ -319,6 +375,23 @@ internal class GridApi(private val project: Project) : Disposable {
         }
     }
 
+    private fun listClosed(arguments: JsonObject): JsonObject {
+        val words = arguments.string("query").orEmpty().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val limit = arguments.get("limit")?.let { value ->
+            value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt ?: throw ToolException("limit must be a number")
+        } ?: DEFAULT_CLOSED_LIMIT
+        manager.restoreIfNeeded()
+        val found = manager.closedSessions.filter { s ->
+            words.all { s.name.orEmpty().contains(it, ignoreCase = true) || s.reportSummary.orEmpty().contains(it, ignoreCase = true) }
+        }
+        return json {
+            addProperty("total", found.size)
+            add("sessions", JsonArray().apply {
+                found.take(limit.coerceIn(1, MAX_CLOSED_LIMIT)).forEach { add(describeClosed(it, MAX_LISTED_SUMMARY)) }
+            })
+        }
+    }
+
     private fun describe(id: String): JsonObject {
         manager.restoreIfNeeded()
         manager.sessions.find { it.id == id }?.let { return describe(it, true) }
@@ -350,7 +423,7 @@ internal class GridApi(private val project: Project) : Disposable {
         if (full) session.lastMessage?.let { addProperty("lastMessage", it.take(MAX_MESSAGE)) }
     }
 
-    private fun describeClosed(session: SessionState) = json {
+    private fun describeClosed(session: SessionState, maxSummary: Int = Int.MAX_VALUE) = json {
         addProperty("id", session.id)
         addProperty("name", session.name)
         addProperty("status", "closed")
@@ -358,12 +431,12 @@ internal class GridApi(private val project: Project) : Disposable {
         addProperty("settled", true)
         addProperty("startedBy", session.owner ?: "user")
         addProperty("markedDone", session.done)
-        session.toReport()?.let { add("report", describe(it)) }
+        session.toReport()?.let { add("report", describe(it, maxSummary)) }
     }
 
-    private fun describe(report: SessionReport) = json {
+    private fun describe(report: SessionReport, maxSummary: Int = Int.MAX_VALUE) = json {
         addProperty("outcome", report.outcome.name.lowercase())
-        addProperty("summary", report.summary)
+        addProperty("summary", if (report.summary.length > maxSummary) report.summary.take(maxSummary) + "…" else report.summary)
         addProperty("at", Instant.ofEpochMilli(report.at).toString())
     }
 
@@ -380,6 +453,8 @@ internal class GridApi(private val project: Project) : Disposable {
         const val CREATE_SESSION = "create_session"
         const val LIST_SESSIONS = "list_sessions"
         const val GET_SESSION = "get_session"
+        const val LIST_CLOSED_SESSIONS = "list_closed_sessions"
+        const val REOPEN_SESSION = "reopen_session"
         const val WAIT_FOR_SESSIONS = "wait_for_sessions"
         const val WATCH_SESSIONS = "watch_sessions"
         const val SEND_MESSAGE = "send_message"
@@ -387,12 +462,17 @@ internal class GridApi(private val project: Project) : Disposable {
         const val REPORT_RESULT = "report_result"
         const val GET_TASK = "get_task"
 
-        val HARMLESS_TOOLS = listOf(LIST_SESSIONS, GET_SESSION, WAIT_FOR_SESSIONS, WATCH_SESSIONS, REPORT_RESULT, GET_TASK)
+        val HARMLESS_TOOLS = listOf(LIST_SESSIONS, GET_SESSION, LIST_CLOSED_SESSIONS, WAIT_FOR_SESSIONS, WATCH_SESSIONS, REPORT_RESULT, GET_TASK)
 
         const val MAX_WAIT_SECONDS = 4 * 60 * 60L
         const val DEFAULT_WAIT_SECONDS = 30 * 60L
         private const val MAX_TITLE = 80
         private const val MAX_MESSAGE = 4000
+        private const val DEFAULT_CLOSED_LIMIT = 20
+        private const val MAX_CLOSED_LIMIT = 100
+
+        /** Up to [MAX_CLOSED_LIMIT] reports go into one answer, so each is only shown in part. */
+        private const val MAX_LISTED_SUMMARY = 300
 
         /** Linux limits a single argument to 128 KB. */
         private const val MAX_PROMPT_BYTES = 100_000
@@ -401,6 +481,9 @@ internal class GridApi(private val project: Project) : Disposable {
         /** Not bypassPermissions: an agent must not be able to start one with more rights than the user would give it. */
         private val PERMISSION_MODES = listOf("default", "acceptEdits", "plan", "auto")
         private val ACTIVE = setOf(SessionStatus.STARTING, SessionStatus.WORKING, SessionStatus.NEEDS_INPUT)
+
+        private const val PARALLEL_ARGUMENT = "Default false. Set it to true to start the session next to active ones, up to the " +
+            "limit the user set. Only for independent tasks that change different files: all sessions edit the same working copy."
 
         private const val PARALLEL_HELP = "parallel tells how many sessions started by agents or tools may be active at once " +
             "(limit; the user can change it at any time), how many are (active) and how many more could start (free)."
@@ -416,7 +499,8 @@ internal class GridApi(private val project: Project) : Disposable {
             "its lastMessage. Check the result yourself (diff, tests) before you mark a task as done, then start the next one. If a " +
             "session needs_input, only the user can answer in its pane: tell them, then call $WAIT_FOR_SESSIONS again with " +
             "returnOnNeedsInput=false. Use $SEND_MESSAGE for " +
-            "corrections. Independent tasks that change different files can run side by side: pass parallel=true to " +
+            "corrections. To continue the work of a closed session, find it with $LIST_CLOSED_SESSIONS and pass its id and a new " +
+            "prompt to $REOPEN_SESSION. Independent tasks that change different files can run side by side: pass parallel=true to " +
             "$CREATE_SESSION, up to the limit the user set (see parallel in $LIST_SESSIONS). $WAIT_FOR_SESSIONS returns when the " +
             "first one settles; call it again with the ids that are left. The diff then contains the work of all of them. If the " +
             "user keeps a task list in a file, you maintain that file, not the sessions."
