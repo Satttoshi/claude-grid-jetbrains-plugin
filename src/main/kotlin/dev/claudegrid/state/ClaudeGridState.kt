@@ -55,6 +55,8 @@ class GridState : BaseState() {
     var claudeCommand by string("claude")
     /** The user lets Claude in the panes and connected tools use the grid API. */
     var agentControl by property(false)
+    /** How many sessions started through the grid API may be active at once, if the caller asks for parallel work. */
+    var maxParallel by property(ClaudeGridState.DEFAULT_MAX_PARALLEL)
 }
 
 /** Per-project, stored in the workspace file (not shared via VCS). */
@@ -67,6 +69,11 @@ class ClaudeGridState : SimplePersistentStateComponent<GridState>(GridState()) {
 
         /** The resume dropdown lists only the newest ones; "All Closed Sessions" shows the rest. */
         const val MAX_CLOSED_IN_MENU = 20
+
+        const val DEFAULT_MAX_PARALLEL = 3
+
+        /** The highest limit the menu offers for parallel agent sessions. */
+        const val MAX_PARALLEL = 8
 
         fun getInstance(project: Project): ClaudeGridState = project.service()
     }

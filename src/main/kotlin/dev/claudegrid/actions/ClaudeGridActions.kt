@@ -387,6 +387,23 @@ class ToggleAgentControlAction : DumbAwareToggleAction() {
     }
 }
 
+/** How many sessions agents may have active at once, if they ask for parallel work. */
+class ParallelLimitGroup : ActionGroup(), DumbAware {
+    private val limits: Array<AnAction> = Array(ClaudeGridState.MAX_PARALLEL) { ParallelLimitAction(it + 1) }
+
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun getChildren(e: AnActionEvent?): Array<AnAction> = limits
+}
+
+private class ParallelLimitAction(private val limit: Int) :
+    DumbAwareToggleAction(if (limit == 1) "1 (No Parallel Work)" else "$limit") {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun isSelected(e: AnActionEvent): Boolean = e.manager?.maxParallel == limit
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        if (state) e.manager?.maxParallel = limit
+    }
+}
+
 /** Takes the access of external tools away; only there while one is connected. */
 class DisconnectExternalToolAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT

@@ -129,8 +129,12 @@
         <action id="ClaudeGrid.DisconnectExternalTool" class="dev.claudegrid.actions.DisconnectExternalToolAction"
                 text="Disconnect External Tool"
                 description="Make the access token of external tools invalid"/>
+        <group id="ClaudeGrid.ParallelLimit" class="dev.claudegrid.actions.ParallelLimitGroup" popup="true"
+               text="Parallel Agent Sessions"
+               description="How many sessions started by agents or connected tools may be active at once in this project"/>
         <group id="ClaudeGrid.AgentMenu">
             <reference ref="ClaudeGrid.ToggleAgentControl"/>
+            <reference ref="ClaudeGrid.ParallelLimit"/>
             <reference ref="ClaudeGrid.ConnectExternalTool"/>
             <reference ref="ClaudeGrid.DisconnectExternalTool"/>
         </group>

@@ -8,6 +8,7 @@ import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.FakeTerminal
+import dev.claudegrid.state.ClaudeGridState
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 
@@ -30,6 +31,7 @@ abstract class GridApiTestCase : BasePlatformTestCase() {
             manager.sessions.toList().forEach { ConversationTracker.forget(it.id); manager.close(it) }
             manager.clearClosed()
             manager.agentControl = false
+            manager.maxParallel = ClaudeGridState.DEFAULT_MAX_PARALLEL
         } finally {
             super.tearDown()
         }

@@ -36,6 +36,9 @@ interface ClaudeGridListener {
     /** The user switched agent control on or off. */
     fun agentControlChanged() {}
 
+    /** The user changed how many agent sessions may be active at once. */
+    fun maxParallelChanged() {}
+
     /** Move keyboard focus to this session's terminal. */
     fun focusRequested(session: ClaudeSession) {}
 
@@ -86,6 +89,19 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             if (state.agentControl == value) return
             state.agentControl = value
             publisher.agentControlChanged()
+        }
+
+    /**
+     * How many sessions started through the grid API may be active at once. Only the user changes it; a caller still has
+     * to ask for parallel work. Takes effect with the next call; lowering it does not stop sessions that are already active.
+     */
+    var maxParallel: Int
+        get() = state.maxParallel.coerceIn(1, ClaudeGridState.MAX_PARALLEL)
+        set(value) {
+            val limit = value.coerceIn(1, ClaudeGridState.MAX_PARALLEL)
+            if (maxParallel == limit) return
+            state.maxParallel = limit
+            publisher.maxParallelChanged()
         }
 
     var maximizedId: String? = null

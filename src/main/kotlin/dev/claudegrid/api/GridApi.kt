@@ -53,7 +53,10 @@ internal class GridApi(private val project: Project) : Disposable {
     val mcp = McpServer(this)
     private val manager get() = ClaudeSessionManager.getInstance(project)
 
-    /** Counts changes of any session, so a watcher can ask for what it has not seen. Starts differently in every IDE run. */
+    /**
+     * Counts changes of any session and of the parallel limit, so a watcher can ask for what it has not seen. Starts
+     * differently in every IDE run.
+     */
     private var revision = System.currentTimeMillis()
 
     private class Waiter(val isDone: () -> Boolean, val answer: (timedOut: Boolean) -> JsonObject) {
@@ -66,6 +69,7 @@ internal class GridApi(private val project: Project) : Disposable {
         project.messageBus.connect(this).subscribe(ClaudeGridListener.TOPIC, object : ClaudeGridListener {
             override fun structureChanged() = changed()
             override fun sessionUpdated(session: ClaudeSession) = changed()
+            override fun maxParallelChanged() = changed()
             override fun agentControlChanged() {
                 if (!manager.agentControl) stopWaiting()
             }
@@ -136,18 +140,19 @@ internal class GridApi(private val project: Project) : Disposable {
         GridTool(
             CREATE_SESSION,
             "Open a new Claude Code session in the user's grid (their IDE) and give it a task. It starts working at once, in " +
-                "the project's root directory. Only one session started this way can be active at a time, because they share the " +
-                "working copy. Returns the session; pass its id to $WAIT_FOR_SESSIONS to get the result.",
+                "the project's root directory. Refused while another session started this way is active, because they share the " +
+                "working copy, unless you set parallel. Returns the session; pass its id to $WAIT_FOR_SESSIONS to get the result.",
             """{"type":"object","properties":{
                 "title":{"type":"string","description":"Short name shown on the session's pane"},
                 "prompt":{"type":"string","description":"The complete task. The session knows nothing about this conversation, so include all context, the acceptance criteria and how to verify the result."},
                 "model":{"type":"string","description":"Model alias or id, e.g. sonnet. Default: the user's default."},
-                "permissionMode":{"type":"string","enum":["default","acceptEdits","plan","auto"],"description":"How the session asks for permissions. Default: the user's default."}
+                "permissionMode":{"type":"string","enum":["default","acceptEdits","plan","auto"],"description":"How the session asks for permissions. Default: the user's default."},
+                "parallel":{"type":"boolean","description":"Default false. Set it to true to start the session next to active ones, up to the limit the user set. Only for independent tasks that change different files: all sessions edit the same working copy."}
                 },"required":["title","prompt"]}""",
         ) { caller, arguments -> createSession(caller, arguments) },
         GridTool(
             LIST_SESSIONS,
-            "List all sessions in the grid with their status. $STATUS_HELP",
+            "List all sessions in the grid with their status. $PARALLEL_HELP $STATUS_HELP",
             """{"type":"object","properties":{}}""",
         ) { _, _ -> CompletableFuture.completedFuture(overview(false)) },
         GridTool(
@@ -168,7 +173,7 @@ internal class GridApi(private val project: Project) : Disposable {
         ) { _, arguments -> waitForSessions(arguments) },
         GridTool(
             WATCH_SESSIONS,
-            "For dashboards: wait until anything about any session changed since the given revision, then return the same as " +
+            "For dashboards: wait until any session or the parallel limit changed since the given revision, then return the same as " +
                 "$LIST_SESSIONS. Call it in a loop with the revision of the previous answer.",
             """{"type":"object","properties":{
                 "since":{"type":"integer","description":"The revision of the previous answer; leave it out to get the current state at once"},
@@ -234,21 +239,38 @@ internal class GridApi(private val project: Project) : Disposable {
         if (permissionMode != null && permissionMode !in PERMISSION_MODES) {
             throw ToolException("permissionMode must be one of ${PERMISSION_MODES.joinToString()}")
         }
+        val parallel = boolean(arguments, "parallel") ?: false
         // Restored sessions count as well, so they have to be there first.
         manager.restoreIfNeeded()
-        manager.sessions.find { it.isWorker && it.status in ACTIVE }?.let {
+        if (!parallel) activeWorkers().firstOrNull()?.let {
             throw ToolException(
                 "\"${it.name}\" (${it.id}) is still active (${it.status.id}). Only one task runs at a time: wait for it with " +
                     "$WAIT_FOR_SESSIONS, or close it."
             )
         }
+        checkLimit()
         ClaudeGridToolWindowFactory.reveal(project)
         val owner = (caller as? Caller.Pane)?.id ?: EXTERNAL_OWNER
         return CompletableFuture.completedFuture(describe(manager.createWorker(WorkerSpec(owner, title, prompt, model, permissionMode)), true))
     }
 
+    private fun activeWorkers() = manager.sessions.filter { it.isWorker && it.status in ACTIVE }
+
+    /** Refuses to get one more session working than the user allows. */
+    private fun checkLimit() {
+        val active = activeWorkers()
+        if (active.size < manager.maxParallel) return
+        throw ToolException(
+            "The user allows at most ${manager.maxParallel} active at once, and these are: " +
+                active.joinToString { "\"${it.name}\" (${it.id}, ${it.status.id})" } +
+                ". Wait for one with $WAIT_FOR_SESSIONS, or close one."
+        )
+    }
+
     private fun sendMessage(caller: Caller, arguments: JsonObject): JsonObject {
         val session = controlled(caller, arguments)
+        // An active session cannot take a message anyway, which is the better answer.
+        if (session.status !in ACTIVE) checkLimit()
         if (!manager.sendPrompt(session, required(arguments, "message"))) {
             throw ToolException("\"${session.name}\" cannot take a message now (${session.status.id}); it has to be idle")
         }
@@ -259,9 +281,7 @@ internal class GridApi(private val project: Project) : Disposable {
         val ids = arguments.get("ids")?.takeIf { it.isJsonArray }?.asJsonArray
             ?.map { id -> id.takeIf { it.isJsonPrimitive }?.asString ?: throw ToolException("ids must be strings") }
         if (ids.isNullOrEmpty()) throw ToolException("ids is required")
-        val returnOnNeedsInput = arguments.get("returnOnNeedsInput")?.let { value ->
-            value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: throw ToolException("returnOnNeedsInput must be a boolean")
-        } ?: true
+        val returnOnNeedsInput = boolean(arguments, "returnOnNeedsInput") ?: true
         manager.restoreIfNeeded()
         ids.forEach(::describe) // fails for unknown ids
         fun isSettled(id: String): Boolean {
@@ -288,6 +308,13 @@ internal class GridApi(private val project: Project) : Disposable {
         return json {
             addProperty("revision", revision)
             addProperty("timedOut", timedOut)
+            add("parallel", json {
+                val active = activeWorkers().size
+                addProperty("limit", manager.maxParallel)
+                addProperty("active", active)
+                // More can be active than allowed right after the user lowered the limit.
+                addProperty("free", (manager.maxParallel - active).coerceAtLeast(0))
+            })
             add("sessions", JsonArray().apply { manager.sessions.forEach { add(describe(it, false)) } })
         }
     }
@@ -343,6 +370,10 @@ internal class GridApi(private val project: Project) : Disposable {
     private fun required(arguments: JsonObject, name: String): String =
         arguments.string(name)?.takeIf { it.isNotBlank() } ?: throw ToolException("$name is required")
 
+    private fun boolean(arguments: JsonObject, name: String): Boolean? = arguments.get(name)?.let { value ->
+        value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: throw ToolException("$name must be a boolean")
+    }
+
     override fun dispose() = Unit
 
     companion object {
@@ -371,6 +402,9 @@ internal class GridApi(private val project: Project) : Disposable {
         private val PERMISSION_MODES = listOf("default", "acceptEdits", "plan", "auto")
         private val ACTIVE = setOf(SessionStatus.STARTING, SessionStatus.WORKING, SessionStatus.NEEDS_INPUT)
 
+        private const val PARALLEL_HELP = "parallel tells how many sessions started by agents or tools may be active at once " +
+            "(limit; the user can change it at any time), how many are (active) and how many more could start (free)."
+
         private const val STATUS_HELP = "Status: starting (for more than a minute: probably waiting at a trust or login dialog), " +
             "working, needs_input (the user has to answer in the pane), idle (turn finished; see report), error (API error, see " +
             "statusDetail), exited (claude quit), dormant (not started since the IDE restarted), closed."
@@ -382,14 +416,18 @@ internal class GridApi(private val project: Project) : Disposable {
             "its lastMessage. Check the result yourself (diff, tests) before you mark a task as done, then start the next one. If a " +
             "session needs_input, only the user can answer in its pane: tell them, then call $WAIT_FOR_SESSIONS again with " +
             "returnOnNeedsInput=false. Use $SEND_MESSAGE for " +
-            "corrections. If the user keeps a task list in a file, you maintain that file, not the sessions."
+            "corrections. Independent tasks that change different files can run side by side: pass parallel=true to " +
+            "$CREATE_SESSION, up to the limit the user set (see parallel in $LIST_SESSIONS). $WAIT_FOR_SESSIONS returns when the " +
+            "first one settles; call it again with the ids that are left. The diff then contains the work of all of them. If the " +
+            "user keeps a task list in a file, you maintain that file, not the sessions."
 
         private const val SWITCHED_OFF = "Agent control is switched off in Claude Grid. Only the user can switch it on, with the " +
             "\"Let Agents Control the Grid\" button in the toolbar of the Claude Grid tool window."
 
         private const val WORKER_INSTRUCTIONS = "This session was started through Claude Grid to work on one task; whoever " +
             "started it waits for the result. When the task is finished, or you cannot go on without help, call $REPORT_RESULT " +
-            "exactly once as your last action. Report done only for work you verified. Do not edit the task list the task came from."
+            "exactly once as your last action. Report done only for work you verified. Do not edit the task list the task came from. " +
+            "Other sessions may be working in the same directory: do not revert, stage or commit changes you did not make."
 
         val SessionStatus.id: String get() = name.lowercase()
 

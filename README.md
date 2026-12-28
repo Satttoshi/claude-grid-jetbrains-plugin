@@ -56,16 +56,17 @@ Every session in the grid then gets the `claude-grid` MCP server, so Claude can 
 
 | Tool | Purpose |
 | --- | --- |
-| `create_session` | Open a pane that works on a prompt right away (`title`, `prompt`, optional `model` and `permissionMode`) |
+| `create_session` | Open a pane that works on a prompt right away (`title`, `prompt`, optional `model`, `permissionMode` and `parallel`) |
 | `wait_for_sessions` | Wait until a session is finished, needs input, failed or was closed; returns its report |
 | `watch_sessions` | For dashboards: wait for any change since a `revision`, then return all sessions |
-| `list_sessions`, `get_session` | Current status, report and Claude's last message |
+| `list_sessions`, `get_session` | Current status, report and Claude's last message; `list_sessions` also returns `parallel` with the `limit`, the `active` sessions and the `free` slots |
 | `send_message` | Follow-up prompt for an idle session |
 | `close_session` | Close a session |
 
 A session started this way reports `done`, `blocked` or `failed` with a summary. If it is done, its pane moves to the dock for you to review; otherwise it stays open. The rules:
 
-- One task at a time: a second session is refused while one is still working or waiting for input, because they share the working copy.
+- One task at a time by default: a second session is refused while one is still working or waiting for input, because they share the working copy.
+- With `parallel: true` a session starts next to active ones, up to the limit in the ⋮ menu under "Parallel Agent Sessions" (1 to 8, 3 by default, 1 rules out parallel work). Only you can change the limit, which takes effect at once; follow-up prompts count towards it too. Parallel sessions still edit the same files, so use it for tasks that do not overlap.
 - Claude asks you before it creates, messages or closes a session, unless you allow it for good. Reading the status needs no confirmation.
 - A caller can only message or close sessions that were started through the API, never your own. Sessions started this way cannot start others, and `bypassPermissions` is not available.
 

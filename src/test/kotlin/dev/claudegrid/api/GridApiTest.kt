@@ -1,5 +1,10 @@
 package dev.claudegrid.api
 
+import com.google.gson.JsonObject
+import com.intellij.openapi.actionSystem.ActionGroup
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
@@ -63,6 +68,7 @@ class GridApiTest : GridApiTestCase() {
     fun `test arguments are checked`() {
         fun create(extra: String) = failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T","prompt":"P"$extra}""")
         assertTrue("permissionMode" in create(""","permissionMode":"bypassPermissions""""))
+        assertTrue("parallel" in create(""","parallel":"yes""""))
         assertTrue("model" in create(""","model":"x'; rm -rf /""""))
         assertTrue("prompt" in failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T"}"""))
         assertTrue("too long" in failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T","prompt":"${"x".repeat(100_001)}"}"""))
@@ -109,13 +115,69 @@ class GridApiTest : GridApiTestCase() {
         assertTrue("--mcp-config" in terminals.last().commands.single())
     }
 
-    fun `test only one worker is active at a time`() {
+    fun `test only one worker is active at a time by default`() {
         val first = createWorker()
         assertTrue(first.id in failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T","prompt":"P"}"""))
         hook(first, "PermissionRequest", ""","tool_name":"Bash"""")
         assertTrue("needs_input" in failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T","prompt":"P"}"""))
         finish(first)
         assertNotSame(first, createWorker())
+    }
+
+    fun `test parallel workers stay within the limit the user set`() {
+        val parallel = ""","parallel":true"""
+        val another = """{"title":"T","prompt":"P"$parallel}"""
+        manager.maxParallel = 2
+        val first = createWorker(extra = parallel)
+        val second = createWorker(extra = parallel)
+        assertTrue("still active" in failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T","prompt":"P"}"""))
+        failure(Caller.External, GridApi.CREATE_SESSION, another).let {
+            assertTrue(it, "at most 2" in it && first.id in it && second.id in it)
+        }
+        finish(first, "blocked")
+        createWorker(extra = parallel)
+
+        // A follow-up gets a session working again, so it counts too.
+        val message = """{"id":"${first.id}","message":"Go on"}"""
+        assertTrue("at most 2" in failure(Caller.External, GridApi.SEND_MESSAGE, message))
+        assertEquals(SessionStatus.IDLE, first.status)
+        manager.maxParallel = 3
+        call(Caller.External, GridApi.SEND_MESSAGE, message)
+        assertEquals(SessionStatus.WORKING, first.status)
+
+        manager.maxParallel = 1
+        assertTrue("at most 1" in failure(Caller.External, GridApi.CREATE_SESSION, another))
+        assertEquals(3, manager.sessions.size)
+    }
+
+    fun `test callers see the parallel limit and its changes at once`() {
+        fun parallel(answer: JsonObject) = answer.getAsJsonObject("parallel").let { p -> listOf("limit", "active", "free").map { p.get(it).asInt } }
+        manager.createSession() // the user's own sessions do not count
+        val first = createWorker()
+        createWorker(extra = ""","parallel":true""")
+        val before = call(Caller.External, GridApi.LIST_SESSIONS)
+        assertEquals(listOf(3, 2, 1), parallel(before))
+
+        val watching = callLater(Caller.External, GridApi.WATCH_SESSIONS, """{"since":${before.get("revision")}}""")
+        assertFalse(watching.isDone)
+        manager.maxParallel = 5
+        assertEquals(listOf(5, 2, 3), parallel(result(watching)))
+        manager.maxParallel = 1
+        assertEquals(listOf(1, 2, 0), parallel(call(Caller.External, GridApi.LIST_SESSIONS)))
+        finish(first)
+        assertEquals(listOf(1, 1, 0), parallel(call(Caller.External, GridApi.LIST_SESSIONS)))
+    }
+
+    fun `test the user sets the parallel limit in the menu`() {
+        assertEquals(ClaudeGridState.DEFAULT_MAX_PARALLEL, manager.maxParallel)
+        val limits = (ActionManager.getInstance().getAction("ClaudeGrid.ParallelLimit") as ActionGroup).getChildren(null)
+        fun event(action: AnAction) = TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project))
+        fun selected() = limits.map { it as ToggleAction }.filter { it.isSelected(event(it)) }.map { it.templatePresentation.text }
+        assertEquals(listOf("3"), selected())
+        limits[4].let { (it as ToggleAction).setSelected(event(it), true) }
+        assertEquals(5, manager.maxParallel)
+        assertEquals(5, ClaudeGridState.getInstance(project).state.maxParallel)
+        assertEquals(listOf("5"), selected())
     }
 
     fun `test status follows the hooks`() {
