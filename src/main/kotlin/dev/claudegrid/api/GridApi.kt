@@ -1,0 +1,398 @@
+package dev.claudegrid.api
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
+import com.intellij.openapi.project.Project
+import com.intellij.util.concurrency.AppExecutorUtil
+import dev.claudegrid.session.ClaudeGridListener
+import dev.claudegrid.session.ClaudeSession
+import dev.claudegrid.session.ClaudeSessionManager
+import dev.claudegrid.session.ClaudeSessionManager.Companion.toReport
+import dev.claudegrid.session.ConversationTracker
+import dev.claudegrid.session.EXTERNAL_OWNER
+import dev.claudegrid.session.Outcome
+import dev.claudegrid.session.SessionReport
+import dev.claudegrid.session.SessionStatus
+import dev.claudegrid.session.WorkerSpec
+import dev.claudegrid.state.SessionState
+import dev.claudegrid.ui.ClaudeGridToolWindowFactory
+import java.nio.file.Files
+import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+/** A tool of the grid's MCP server. [inputSchema] is JSON Schema. */
+internal class GridTool(
+    val name: String,
+    description: String,
+    inputSchema: String,
+    /** Offered without a tool search; for the one tool an agent must not miss. */
+    alwaysLoad: Boolean = false,
+    val run: (Caller, JsonObject) -> CompletableFuture<JsonObject>,
+) {
+    val definition: JsonObject = json {
+        addProperty("name", name)
+        addProperty("description", description)
+        add("inputSchema", JsonParser.parseString(inputSchema))
+        if (alwaysLoad) add("_meta", json { addProperty("anthropic/alwaysLoad", true) })
+    }
+}
+
+/**
+ * The tools agents and external controllers use to run sessions in the grid: a *controller* starts worker sessions and
+ * watches them, a *worker* reports its result. Workers cannot start sessions themselves. Lives on the EDT.
+ */
+@Service(Service.Level.PROJECT)
+internal class GridApi(private val project: Project) : Disposable {
+    val mcp = McpServer(this)
+    private val manager get() = ClaudeSessionManager.getInstance(project)
+
+    /** Counts changes of any session, so a watcher can ask for what it has not seen. Starts differently in every IDE run. */
+    private var revision = System.currentTimeMillis()
+
+    private class Waiter(val isDone: () -> Boolean, val answer: (timedOut: Boolean) -> JsonObject) {
+        val result = CompletableFuture<JsonObject>()
+    }
+
+    private val waiters = mutableListOf<Waiter>()
+
+    init {
+        project.messageBus.connect(this).subscribe(ClaudeGridListener.TOPIC, object : ClaudeGridListener {
+            override fun structureChanged() = changed()
+            override fun sessionUpdated(session: ClaudeSession) = changed()
+            override fun agentControlChanged() {
+                if (!manager.agentControl) stopWaiting()
+            }
+        })
+    }
+
+    private fun changed() {
+        revision++
+        val done = waiters.filter { it.isDone() }
+        waiters.removeAll(done)
+        done.forEach { it.result.complete(it.answer(false)) }
+    }
+
+    private fun stopWaiting() {
+        val all = waiters.toList()
+        waiters.clear()
+        all.forEach { it.result.complete(it.answer(true)) }
+    }
+
+    private fun waitUntil(arguments: JsonObject, isDone: () -> Boolean, answer: (Boolean) -> JsonObject): CompletableFuture<JsonObject> {
+        if (isDone()) return CompletableFuture.completedFuture(answer(false))
+        val seconds = arguments.get("timeoutSeconds")?.let { value ->
+            value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong ?: throw ToolException("timeoutSeconds must be a number")
+        } ?: DEFAULT_WAIT_SECONDS
+        val waiter = Waiter(isDone, answer).also { waiters += it }
+        AppExecutorUtil.getAppScheduledExecutorService().schedule({
+            ApplicationManager.getApplication().invokeLater({
+                if (waiters.remove(waiter)) waiter.result.complete(answer(true))
+            }, ModalityState.any(), project.disposed)
+        }, seconds.coerceIn(0, MAX_WAIT_SECONDS), TimeUnit.SECONDS)
+        return waiter.result
+    }
+
+    // --- Who may do what ---
+
+    private fun session(caller: Caller): ClaudeSession? = (caller as? Caller.Pane)?.let { pane -> manager.sessions.find { it.id == pane.id } }
+
+    private fun isWorker(caller: Caller) = session(caller)?.isWorker == true
+
+    fun toolsFor(caller: Caller): List<GridTool> = if (isWorker(caller)) workerTools else controllerTools
+
+    fun instructionsFor(caller: Caller): String = when {
+        isWorker(caller) -> WORKER_INSTRUCTIONS
+        manager.agentControl -> CONTROLLER_INSTRUCTIONS
+        else -> SWITCHED_OFF
+    }
+
+    /** Refuses controllers while the user has agent control switched off; a running worker may still report. */
+    fun checkAllowed(caller: Caller) {
+        if (!manager.agentControl && !isWorker(caller)) throw ToolException(SWITCHED_OFF)
+    }
+
+    /** A pane controls only the sessions it started; the external controller those of every caller, never the user's own. */
+    private fun controlled(caller: Caller, arguments: JsonObject): ClaudeSession {
+        val id = required(arguments, "id")
+        val session = manager.sessions.find { it.id == id } ?: throw ToolException("No open session has the id $id")
+        val allowed = when (caller) {
+            is Caller.Pane -> session.owner == caller.id
+            Caller.External -> session.isWorker
+        }
+        if (!allowed) throw ToolException("\"${session.name}\" was not started by you, so you can only read its status")
+        return session
+    }
+
+    // --- Tools ---
+
+    private val controllerTools = listOf(
+        GridTool(
+            CREATE_SESSION,
+            "Open a new Claude Code session in the user's grid (their IDE) and give it a task. It starts working at once, in " +
+                "the project's root directory. Only one session started this way can be active at a time, because they share the " +
+                "working copy. Returns the session; pass its id to $WAIT_FOR_SESSIONS to get the result.",
+            """{"type":"object","properties":{
+                "title":{"type":"string","description":"Short name shown on the session's pane"},
+                "prompt":{"type":"string","description":"The complete task. The session knows nothing about this conversation, so include all context, the acceptance criteria and how to verify the result."},
+                "model":{"type":"string","description":"Model alias or id, e.g. sonnet. Default: the user's default."},
+                "permissionMode":{"type":"string","enum":["default","acceptEdits","plan","auto"],"description":"How the session asks for permissions. Default: the user's default."}
+                },"required":["title","prompt"]}""",
+        ) { caller, arguments -> createSession(caller, arguments) },
+        GridTool(
+            LIST_SESSIONS,
+            "List all sessions in the grid with their status. $STATUS_HELP",
+            """{"type":"object","properties":{}}""",
+        ) { _, _ -> CompletableFuture.completedFuture(overview(false)) },
+        GridTool(
+            GET_SESSION,
+            "Get one session including its report and Claude's last message. Also finds recently closed sessions. $STATUS_HELP",
+            """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}""",
+        ) { _, arguments -> CompletableFuture.completedFuture(describe(required(arguments, "id"))) },
+        GridTool(
+            WAIT_FOR_SESSIONS,
+            "Wait until at least one of the given sessions is settled: finished, needs input, failed or was closed. Returns all " +
+                "given sessions with their reports and last messages, and timedOut=true if none settled in time. Prefer this to " +
+                "polling. $STATUS_HELP",
+            """{"type":"object","properties":{
+                "ids":{"type":"array","items":{"type":"string"},"minItems":1},
+                "returnOnNeedsInput":{"type":"boolean","description":"Default true. Set it to false to go on waiting after you told the user that a session needs their input."},
+                "timeoutSeconds":{"type":"integer","minimum":0,"maximum":$MAX_WAIT_SECONDS,"description":"Default $DEFAULT_WAIT_SECONDS"}
+                },"required":["ids"]}""",
+        ) { _, arguments -> waitForSessions(arguments) },
+        GridTool(
+            WATCH_SESSIONS,
+            "For dashboards: wait until anything about any session changed since the given revision, then return the same as " +
+                "$LIST_SESSIONS. Call it in a loop with the revision of the previous answer.",
+            """{"type":"object","properties":{
+                "since":{"type":"integer","description":"The revision of the previous answer; leave it out to get the current state at once"},
+                "timeoutSeconds":{"type":"integer","minimum":0,"maximum":$MAX_WAIT_SECONDS,"description":"Default $DEFAULT_WAIT_SECONDS"}
+                }}""",
+        ) { _, arguments ->
+            val since = arguments.get("since")?.let { value ->
+                value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong ?: throw ToolException("since must be a number")
+            }
+            waitUntil(arguments, { since != revision }, ::overview)
+        },
+        GridTool(
+            SEND_MESSAGE,
+            "Send a follow-up prompt to a session you started. Only works while it is idle or stopped with an error; it then " +
+                "has to report again.",
+            """{"type":"object","properties":{"id":{"type":"string"},"message":{"type":"string"}},"required":["id","message"]}""",
+        ) { caller, arguments -> CompletableFuture.completedFuture(sendMessage(caller, arguments)) },
+        GridTool(
+            CLOSE_SESSION,
+            "Close a session you started, even if it is still working. The user can reopen it from the closed list.",
+            """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}""",
+        ) { caller, arguments ->
+            val session = controlled(caller, arguments)
+            manager.close(session, focusNext = false)
+            CompletableFuture.completedFuture(describeOrClosed(session.id))
+        },
+    )
+
+    private val workerTools = listOf(
+        GridTool(
+            REPORT_RESULT,
+            "Report the result of your task to whoever started this session. Call it exactly once, as your last action.",
+            """{"type":"object","properties":{
+                "outcome":{"type":"string","enum":["done","blocked","failed"],"description":"done: finished and verified. blocked: you need a decision, access or information. failed: you tried and it does not work."},
+                "summary":{"type":"string","description":"What you changed and how you verified it, or what is missing. The reader has not seen your work."}
+                },"required":["outcome","summary"]}""",
+            alwaysLoad = true,
+        ) { caller, arguments ->
+            val outcome = required(arguments, "outcome").let { value ->
+                Outcome.entries.find { it.name.lowercase() == value } ?: throw ToolException("outcome must be done, blocked or failed")
+            }
+            manager.report(session(caller) ?: throw ToolException("This session is gone"), outcome, required(arguments, "summary"))
+            CompletableFuture.completedFuture(json { addProperty("reported", true) })
+        },
+        GridTool(
+            GET_TASK,
+            "Get the task this session was started for.",
+            """{"type":"object","properties":{}}""",
+        ) { caller, _ ->
+            val file = ConversationTracker.promptFile(session(caller)?.id ?: throw ToolException("This session is gone"))
+            if (!Files.isRegularFile(file)) throw ToolException("The task is no longer known")
+            CompletableFuture.completedFuture(json { addProperty("task", Files.readString(file)) })
+        },
+    )
+
+    private fun createSession(caller: Caller, arguments: JsonObject): CompletableFuture<JsonObject> {
+        val title = required(arguments, "title").replace(Regex("\\s+"), " ").trim().take(MAX_TITLE)
+        val prompt = required(arguments, "prompt")
+        if (prompt.toByteArray().size > MAX_PROMPT_BYTES) throw ToolException("The prompt is too long; put the details into a file and refer to it")
+        val model = arguments.string("model")
+        if (model != null && !MODEL.matches(model)) throw ToolException("Not a model name: $model")
+        val permissionMode = arguments.string("permissionMode")
+        if (permissionMode != null && permissionMode !in PERMISSION_MODES) {
+            throw ToolException("permissionMode must be one of ${PERMISSION_MODES.joinToString()}")
+        }
+        // Restored sessions count as well, so they have to be there first.
+        manager.restoreIfNeeded()
+        manager.sessions.find { it.isWorker && it.status in ACTIVE }?.let {
+            throw ToolException(
+                "\"${it.name}\" (${it.id}) is still active (${it.status.id}). Only one task runs at a time: wait for it with " +
+                    "$WAIT_FOR_SESSIONS, or close it."
+            )
+        }
+        ClaudeGridToolWindowFactory.reveal(project)
+        val owner = (caller as? Caller.Pane)?.id ?: EXTERNAL_OWNER
+        return CompletableFuture.completedFuture(describe(manager.createWorker(WorkerSpec(owner, title, prompt, model, permissionMode)), true))
+    }
+
+    private fun sendMessage(caller: Caller, arguments: JsonObject): JsonObject {
+        val session = controlled(caller, arguments)
+        if (!manager.sendPrompt(session, required(arguments, "message"))) {
+            throw ToolException("\"${session.name}\" cannot take a message now (${session.status.id}); it has to be idle")
+        }
+        return describe(session, true)
+    }
+
+    private fun waitForSessions(arguments: JsonObject): CompletableFuture<JsonObject> {
+        val ids = arguments.get("ids")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?.map { id -> id.takeIf { it.isJsonPrimitive }?.asString ?: throw ToolException("ids must be strings") }
+        if (ids.isNullOrEmpty()) throw ToolException("ids is required")
+        val returnOnNeedsInput = arguments.get("returnOnNeedsInput")?.let { value ->
+            value.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: throw ToolException("returnOnNeedsInput must be a boolean")
+        } ?: true
+        manager.restoreIfNeeded()
+        ids.forEach(::describe) // fails for unknown ids
+        fun isSettled(id: String): Boolean {
+            // No longer among the open sessions: closed.
+            val status = manager.sessions.find { it.id == id }?.status ?: return true
+            return status.settled && (returnOnNeedsInput || status != SessionStatus.NEEDS_INPUT)
+        }
+        return waitUntil(
+            arguments,
+            isDone = { ids.any(::isSettled) },
+            answer = { timedOut ->
+                json {
+                    addProperty("timedOut", timedOut)
+                    add("sessions", JsonArray().apply { ids.forEach { add(describeOrClosed(it)) } })
+                }
+            },
+        )
+    }
+
+    // --- What callers see ---
+
+    private fun overview(timedOut: Boolean): JsonObject {
+        manager.restoreIfNeeded()
+        return json {
+            addProperty("revision", revision)
+            addProperty("timedOut", timedOut)
+            add("sessions", JsonArray().apply { manager.sessions.forEach { add(describe(it, false)) } })
+        }
+    }
+
+    private fun describe(id: String): JsonObject {
+        manager.restoreIfNeeded()
+        manager.sessions.find { it.id == id }?.let { return describe(it, true) }
+        return describeClosed(manager.closedSessions.find { it.id == id } ?: throw ToolException("No session has the id $id"))
+    }
+
+    /** For a session that was known before: closing one that was never used leaves no trace of it. */
+    private fun describeOrClosed(id: String): JsonObject = try {
+        describe(id)
+    } catch (_: ToolException) {
+        json {
+            addProperty("id", id)
+            addProperty("status", "closed")
+            addProperty("settled", true)
+        }
+    }
+
+    private fun describe(session: ClaudeSession, full: Boolean) = json {
+        addProperty("id", session.id)
+        addProperty("name", session.name)
+        addProperty("status", session.status.id)
+        session.statusDetail?.let { addProperty("statusDetail", it) }
+        addProperty("statusSince", Instant.ofEpochMilli(session.statusSince).toString())
+        addProperty("settled", session.status.settled)
+        addProperty("startedBy", session.owner ?: "user")
+        addProperty("minimized", session.minimized)
+        addProperty("markedDone", session.done)
+        session.report?.let { add("report", describe(it)) }
+        if (full) session.lastMessage?.let { addProperty("lastMessage", it.take(MAX_MESSAGE)) }
+    }
+
+    private fun describeClosed(session: SessionState) = json {
+        addProperty("id", session.id)
+        addProperty("name", session.name)
+        addProperty("status", "closed")
+        addProperty("statusSince", Instant.ofEpochMilli(session.closedAt).toString())
+        addProperty("settled", true)
+        addProperty("startedBy", session.owner ?: "user")
+        addProperty("markedDone", session.done)
+        session.toReport()?.let { add("report", describe(it)) }
+    }
+
+    private fun describe(report: SessionReport) = json {
+        addProperty("outcome", report.outcome.name.lowercase())
+        addProperty("summary", report.summary)
+        addProperty("at", Instant.ofEpochMilli(report.at).toString())
+    }
+
+    private fun required(arguments: JsonObject, name: String): String =
+        arguments.string(name)?.takeIf { it.isNotBlank() } ?: throw ToolException("$name is required")
+
+    override fun dispose() = Unit
+
+    companion object {
+        const val CREATE_SESSION = "create_session"
+        const val LIST_SESSIONS = "list_sessions"
+        const val GET_SESSION = "get_session"
+        const val WAIT_FOR_SESSIONS = "wait_for_sessions"
+        const val WATCH_SESSIONS = "watch_sessions"
+        const val SEND_MESSAGE = "send_message"
+        const val CLOSE_SESSION = "close_session"
+        const val REPORT_RESULT = "report_result"
+        const val GET_TASK = "get_task"
+
+        val HARMLESS_TOOLS = listOf(LIST_SESSIONS, GET_SESSION, WAIT_FOR_SESSIONS, WATCH_SESSIONS, REPORT_RESULT, GET_TASK)
+
+        const val MAX_WAIT_SECONDS = 4 * 60 * 60L
+        const val DEFAULT_WAIT_SECONDS = 30 * 60L
+        private const val MAX_TITLE = 80
+        private const val MAX_MESSAGE = 4000
+
+        /** Linux limits a single argument to 128 KB. */
+        private const val MAX_PROMPT_BYTES = 100_000
+        private val MODEL = Regex("[A-Za-z0-9][A-Za-z0-9._:/\\[\\]-]*")
+
+        /** Not bypassPermissions: an agent must not be able to start one with more rights than the user would give it. */
+        private val PERMISSION_MODES = listOf("default", "acceptEdits", "plan", "auto")
+        private val ACTIVE = setOf(SessionStatus.STARTING, SessionStatus.WORKING, SessionStatus.NEEDS_INPUT)
+
+        private const val STATUS_HELP = "Status: starting (for more than a minute: probably waiting at a trust or login dialog), " +
+            "working, needs_input (the user has to answer in the pane), idle (turn finished; see report), error (API error, see " +
+            "statusDetail), exited (claude quit), dormant (not started since the IDE restarted), closed."
+
+        private const val CONTROLLER_INSTRUCTIONS = "Claude Grid shows several Claude Code sessions side by side in the user's " +
+            "JetBrains IDE. With these tools you can hand tasks to new sessions there, e.g. to work through a task list, and follow " +
+            "their status. One task at a time: $CREATE_SESSION, then $WAIT_FOR_SESSIONS with its id. When it settles, read its " +
+            "report: outcome done, blocked or failed, with a summary. A session that is idle without a report stopped early; read " +
+            "its lastMessage. Check the result yourself (diff, tests) before you mark a task as done, then start the next one. If a " +
+            "session needs_input, only the user can answer in its pane: tell them, then call $WAIT_FOR_SESSIONS again with " +
+            "returnOnNeedsInput=false. Use $SEND_MESSAGE for " +
+            "corrections. If the user keeps a task list in a file, you maintain that file, not the sessions."
+
+        private const val SWITCHED_OFF = "Agent control is switched off in Claude Grid. Only the user can switch it on, with the " +
+            "\"Let Agents Control the Grid\" button in the toolbar of the Claude Grid tool window."
+
+        private const val WORKER_INSTRUCTIONS = "This session was started through Claude Grid to work on one task; whoever " +
+            "started it waits for the result. When the task is finished, or you cannot go on without help, call $REPORT_RESULT " +
+            "exactly once as your last action. Report done only for work you verified. Do not edit the task list the task came from."
+
+        val SessionStatus.id: String get() = name.lowercase()
+
+        fun getInstance(project: Project): GridApi = project.service()
+    }
+}

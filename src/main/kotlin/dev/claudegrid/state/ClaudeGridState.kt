@@ -33,6 +33,13 @@ class SessionState : BaseState() {
     var done by property(false)
     /** The user starred the session; kept when it is closed and reopened. */
     var favorite by property(false)
+    /** Only for sessions started through the grid API: who started them, how, and what they reported. */
+    var owner by string()
+    var model by string()
+    var permissionMode by string()
+    var outcome by string()
+    var reportSummary by string()
+    var reportedAt by property(0L)
     /** Only for recently closed sessions: when it was closed and at which grid position (to reopen it there). */
     var closedAt by property(0L)
     var position by property(-1)
@@ -46,6 +53,8 @@ class GridState : BaseState() {
     /** Splitter proportions, keyed by "<layout>:<session count>:<splitter path>". */
     var proportions by map<String, Float>()
     var claudeCommand by string("claude")
+    /** The user lets Claude in the panes and connected tools use the grid API. */
+    var agentControl by property(false)
 }
 
 /** Per-project, stored in the workspace file (not shared via VCS). */

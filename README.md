@@ -12,6 +12,7 @@ A JetBrains IDE plugin that shows several [Claude Code](https://docs.claude.com/
 - Minimize sessions to a dock below the grid: they keep running and come back instantly (no resume). A chip shows a spinner while Claude works and a dot once it finished.
 - Mark a session as done (check button in the pane header, or the dock chip's context menu) to see at a glance which sessions are resolved. The mark is kept across restarts, reloads and close/reopen.
 - Star a session as a favorite (star button in the pane header, or the dock chip's context menu) to make it stand out: the pane gets a highlighted header and border, and the star shows on the pane, its dock chip and its entry in the closed lists, and is kept like the done mark.
+- Let Claude or your own tools start sessions and follow their status through an MCP server, if you switch it on (see [below](#let-agents-and-tools-run-sessions-mcp)).
 - Reopen recently closed sessions, or resume any conversation through Claude's own picker.
 
 ## Requirements
@@ -46,6 +47,61 @@ Open the grid via Tools → Open Claude Grid or the "Claude Grid" tool window on
 | Focus Next / Previous Pane | `Ctrl+Alt+Shift+]` / `Ctrl+Alt+Shift+[` |
 | Move Pane Forward / Backward | `Ctrl+Alt+Shift+.` / `Ctrl+Alt+Shift+,` |
 | Reopen Closed Session | `Ctrl+Alt+Shift+T` |
+
+## Let agents and tools run sessions (MCP)
+
+Switch on "Let Agents Control the Grid": the robot button in the tool window's toolbar, green while it is on, or the ⋮ menu. The setting belongs to the project and is off by default. Sessions that are already open get the tools after a reload; switching it off takes effect at once.
+
+Every session in the grid then gets the `claude-grid` MCP server, so Claude can open sessions for you: "Work through TASKS.md with claude-grid, one session per task, and tick off what is done." A tool outside the grid, such as a pipeline or a dashboard, can use the same server.
+
+| Tool | Purpose |
+| --- | --- |
+| `create_session` | Open a pane that works on a prompt right away (`title`, `prompt`, optional `model` and `permissionMode`) |
+| `wait_for_sessions` | Wait until a session is finished, needs input, failed or was closed; returns its report |
+| `watch_sessions` | For dashboards: wait for any change since a `revision`, then return all sessions |
+| `list_sessions`, `get_session` | Current status, report and Claude's last message |
+| `send_message` | Follow-up prompt for an idle session |
+| `close_session` | Close a session |
+
+A session started this way reports `done`, `blocked` or `failed` with a summary. If it is done, its pane moves to the dock for you to review; otherwise it stays open. The rules:
+
+- One task at a time: a second session is refused while one is still working or waiting for input, because they share the working copy.
+- Claude asks you before it creates, messages or closes a session, unless you allow it for good. Reading the status needs no confirmation.
+- A caller can only message or close sessions that were started through the API, never your own. Sessions started this way cannot start others, and `bypassPermissions` is not available.
+
+### Status
+
+| Status | Meaning |
+| --- | --- |
+| `starting` | Claude is starting; for more than a minute: it probably shows its trust or login dialog |
+| `working` | Claude is working, or waits for its background tasks |
+| `needs_input` | A permission prompt or question is waiting in the pane |
+| `idle` | The turn is over; see `report` and `lastMessage` |
+| `error` | The turn ended with an API error, see `statusDetail` (e.g. `rate_limit`) |
+| `exited`, `closed`, `dormant` | Claude quit; the session was closed; it has not been started since the IDE restarted |
+
+### Connect an external tool
+
+Run "Connect External Tool to Claude Grid…" (in the ⋮ menu of the tool window, or via Find Action). It switches agent control on and copies an MCP configuration for any MCP client. "Disconnect External Tool" in the same menu makes the token invalid. The configuration contains an access token, so do not commit it. The server listens on localhost only and works while the project is open in the IDE.
+
+A script does not need an MCP library, since every request stands on its own. The action also names a file with the current `url` and `token`; read it at every start, because the IDE's port can change.
+
+```python
+import json, urllib.request
+
+access = json.load(open(ACCESS_FILE))
+
+def grid(tool, **arguments):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+    request = urllib.request.Request(access["url"], json.dumps(body).encode(), {"Authorization": "Bearer " + access["token"]})
+    result = json.load(urllib.request.urlopen(request))["result"]
+    if result["isError"]:
+        raise RuntimeError(result["content"][0]["text"])
+    return result["structuredContent"]
+
+session = grid("create_session", title="Fix jump", prompt="...")
+print(grid("wait_for_sessions", ids=[session["id"]])["sessions"][0])
+```
 
 ## Development
 

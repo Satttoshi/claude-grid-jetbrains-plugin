@@ -19,6 +19,7 @@ class ClaudeGridToolWindowFactory : ToolWindowFactory, DumbAware {
         toolWindow.contentManager.addContent(content)
         val group = ActionManager.getInstance().getAction("ClaudeGrid.Toolbar") as ActionGroup
         toolWindow.setTitleActions(listOf(group))
+        toolWindow.setAdditionalGearActions(ActionManager.getInstance().getAction("ClaudeGrid.AgentMenu") as ActionGroup)
     }
 
     companion object {
@@ -27,6 +28,11 @@ class ClaudeGridToolWindowFactory : ToolWindowFactory, DumbAware {
         /** Shows the tool window (restoring sessions on first show), or focuses it if already visible. */
         fun show(project: Project, then: Runnable? = null) {
             ToolWindowManager.getInstance(project).getToolWindow(ID)?.activate(then, true)
+        }
+
+        /** Shows the tool window without taking the focus from what the user is doing. */
+        fun reveal(project: Project) {
+            ToolWindowManager.getInstance(project).getToolWindow(ID)?.show()
         }
     }
 }

@@ -1,5 +1,8 @@
 package dev.claudegrid.actions
 
+import com.google.gson.GsonBuilder
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -10,7 +13,9 @@ import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.IconLoader
 import com.intellij.util.text.DateFormatUtil
 import dev.claudegrid.state.SessionState
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -18,6 +23,7 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
 import com.intellij.icons.AllIcons
+import dev.claudegrid.api.GridApiAccess
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.state.ClaudeGridState
@@ -25,6 +31,7 @@ import dev.claudegrid.state.LayoutMode
 import dev.claudegrid.ui.ClaudeGridToolWindowFactory
 import dev.claudegrid.ui.SessionPane
 import com.intellij.util.ui.EmptyIcon
+import java.awt.datatransfer.StringSelection
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -344,3 +351,77 @@ private class ResumeClosedAction(
 
 /** Used by the empty grid's recent-session list. */
 fun describeClosedSession(s: SessionState): String = ResumeClosedAction.describe(s)
+
+/** Switches the grid API on or off for this project; the toolbar button shows which it is. */
+class ToggleAgentControlAction : DumbAwareToggleAction() {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.presentation.isEnabled = e.project != null
+        // The button has no room for its state in words; the menu shows a check mark.
+        e.presentation.description = if (isSelected(e)) ON else OFF
+        e.presentation.icon = if (isSelected(e)) ACTIVE_ICON else INACTIVE_ICON
+    }
+
+    override fun isSelected(e: AnActionEvent): Boolean = e.manager?.agentControl == true
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        val manager = e.manager ?: return
+        manager.agentControl = state
+        if (state && manager.sessions.any { !it.isDormant }) {
+            NotificationGroupManager.getInstance().getNotificationGroup("Claude Grid")
+                .createNotification(
+                    "Agents can control the grid now",
+                    "New sessions can start and follow other sessions. Reload a session that is already open to give it the tools.",
+                    NotificationType.INFORMATION,
+                )
+                .notify(e.project)
+        }
+    }
+
+    companion object {
+        /** Green, so it is visible at a glance that agents can start sessions. */
+        internal val ACTIVE_ICON = IconLoader.getIcon("/icons/agentControlActive.svg", ToggleAgentControlAction::class.java)
+        internal val INACTIVE_ICON = IconLoader.getIcon("/icons/agentControl.svg", ToggleAgentControlAction::class.java)
+        private const val ON = "On: Claude and connected tools can start sessions in this project and follow their status"
+        private const val OFF = "Off: only you can start sessions in this project"
+    }
+}
+
+/** Takes the access of external tools away; only there while one is connected. */
+class DisconnectExternalToolAction : DumbAwareAction() {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabledAndVisible = e.project?.let { GridApiAccess.getInstance(it).isExternalConnected } == true
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+        GridApiAccess.getInstance(e.project ?: return).disconnectExternal()
+    }
+}
+
+/** Gives a tool outside the grid (a pipeline, a dashboard) access to the grid API of this project. */
+class ConnectExternalToolAction : ClaudeGridAction() {
+    override fun isEnabled(manager: ClaudeSessionManager) = true
+    override fun actionPerformed(e: AnActionEvent) {
+        val project = e.project ?: return
+        val answer = Messages.showOkCancelDialog(
+            project,
+            "Programs with the access token can start Claude sessions in this project, send them prompts and read their status.\n\n" +
+                "This also switches on \"Let Agents Control the Grid\". The MCP configuration, including the token, is copied to the " +
+                "clipboard. Do not commit it.",
+            "Connect External Tool", "Allow and Copy", Messages.getCancelButton(), Messages.getQuestionIcon(),
+        )
+        if (answer != Messages.OK) return
+        ClaudeSessionManager.getInstance(project).agentControl = true
+        val access = GridApiAccess.getInstance(project)
+        val config = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(access.connectExternal())
+        CopyPasteManager.getInstance().setContents(StringSelection(config))
+        NotificationGroupManager.getInstance().getNotificationGroup("Claude Grid")
+            .createNotification(
+                "MCP configuration copied",
+                "The current URL and token are also in ${access.externalFile}. \"Disconnect External Tool\" takes the access away.",
+                NotificationType.INFORMATION,
+            )
+            .notify(project)
+    }
+}

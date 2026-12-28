@@ -75,6 +75,8 @@ class GridPanel(private val project: Project) : JPanel(BorderLayout()), Disposab
         // keep those of minimized ones (their terminals keep running); create panes for new ones.
         panes.values.retainAll { pane -> manager.sessions.any { it === pane.session } }
         val sessions = manager.visibleSessions
+        val focusOwner = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+            ?.takeIf { SwingUtilities.isDescendingFrom(it, this) }
         for (s in sessions) panes.getOrPut(s.id) { SessionPane(project, s).also(::installDrag) }
 
         removeAll()
@@ -93,6 +95,9 @@ class GridPanel(private val project: Project) : JPanel(BorderLayout()), Disposab
         updateFocusHighlight()
         revalidate()
         repaint()
+        // Re-parenting drops the focus. Give it back, so a session started or put away through the API does not
+        // interrupt somebody typing in another pane; a change made by the user requests its own focus after this.
+        focusOwner?.takeIf { SwingUtilities.isDescendingFrom(it, this) }?.requestFocusInWindow()
     }
 
     private fun buildLayout(items: List<JComponent>, layout: LayoutMode): JComponent {

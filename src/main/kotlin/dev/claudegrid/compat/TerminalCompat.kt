@@ -71,6 +71,12 @@ interface EmbeddedTerminal : Disposable {
     /** Queued until the shell has started. */
     fun executeCommand(command: String)
 
+    /**
+     * Pastes [text] into the running program and submits it. Returns false, without sending anything, if the program
+     * does not accept pasted text right now.
+     */
+    fun sendPrompt(text: String): Boolean
+
     /** Called on the EDT when the shell process exits by itself (not when we dispose it). */
     fun onTerminated(callback: () -> Unit)
 
@@ -95,6 +101,9 @@ private class ReworkedTerminal(private val tab: TerminalToolWindowTab, private v
     override fun executeCommand(command: String) {
         tab.view.createSendTextBuilder().shouldExecute().send(command)
     }
+
+    override fun sendPrompt(text: String): Boolean =
+        tab.view.createSendTextBuilder().requireBracketedPasteMode().shouldExecute().trySend(text)
 
     override fun onTerminated(callback: () -> Unit) {
         tab.view.coroutineScope.launch(Dispatchers.EDT) {

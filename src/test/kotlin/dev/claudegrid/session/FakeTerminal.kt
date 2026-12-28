@@ -38,6 +38,12 @@ class FakeTerminal(
         commands += command
     }
 
+    /** Prompts pasted into the running claude; refused while [acceptsPrompts] is false. */
+    val prompts = mutableListOf<String>()
+    var acceptsPrompts = true
+
+    override fun sendPrompt(text: String): Boolean = acceptsPrompts.also { if (it) prompts += text }
+
     override fun onTerminated(callback: () -> Unit) {
         terminatedCallbacks += callback
     }

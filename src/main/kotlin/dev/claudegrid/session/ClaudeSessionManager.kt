@@ -5,6 +5,7 @@ import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
@@ -12,12 +13,16 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.SystemInfo
+import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.messages.Topic
+import dev.claudegrid.api.ApiFiles
+import dev.claudegrid.api.GridApiAccess
 import dev.claudegrid.compat.EmbeddedTerminal
 import dev.claudegrid.compat.TerminalCompat
 import dev.claudegrid.state.ClaudeGridState
 import dev.claudegrid.state.LayoutMode
 import dev.claudegrid.state.SessionState
+import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -25,8 +30,11 @@ interface ClaudeGridListener {
     /** Sessions were added/removed, or layout/maximize changed: the grid must rebuild its splitters. */
     fun structureChanged() {}
 
-    /** A session's name, busy state, attention flag, done mark or favorite mark changed. */
+    /** A session's name, busy state, status, report, attention flag, done mark or favorite mark changed. */
     fun sessionUpdated(session: ClaudeSession) {}
+
+    /** The user switched agent control on or off. */
+    fun agentControlChanged() {}
 
     /** Move keyboard focus to this session's terminal. */
     fun focusRequested(session: ClaudeSession) {}
@@ -67,6 +75,19 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             publisher.structureChanged()
         }
 
+    /**
+     * Whether Claude in the panes and connected tools may start and control sessions (the grid API). Off until the user
+     * switches it on. A pane gets the tools when its claude starts, so open ones need a reload after switching it on;
+     * switching it off takes effect at once.
+     */
+    var agentControl: Boolean
+        get() = state.agentControl
+        set(value) {
+            if (state.agentControl == value) return
+            state.agentControl = value
+            publisher.agentControlChanged()
+        }
+
     var maximizedId: String? = null
         private set
 
@@ -77,6 +98,10 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
     /** Creates the terminal of a session; replaced by a fake in tests. */
     internal var terminalFactory: (Project, String, String, Map<String, String>) -> EmbeddedTerminal = TerminalCompat::create
+
+    /** Whether the pane's claude is alive, i.e. text sent to the terminal does not end up in the shell; replaced in tests. */
+    internal var claudeRunning: (ClaudeSession) -> Boolean =
+        { !SystemInfo.isUnix || ConversationTracker.claudeProcess(it.id) != null }
 
     private val publisher get() = project.messageBus.syncPublisher(ClaudeGridListener.TOPIC)
 
@@ -103,13 +128,10 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             val conversationId = knownConversation(id, s)
             val session = if (s.minimized) {
                 // Dormant: started only when the user restores it from the dock.
-                add(ClaudeSession(id, name, workDir, conversationId).also { it.minimized = true })
+                add(ClaudeSession(id, name, workDir, conversationId).also { it.minimized = true; it.adopt(s) })
             } else {
-                start(id, name, workDir, conversationId, resume = true)
+                start(id, name, workDir, conversationId, resume = true) { it.adopt(s) }
             }
-            session.autoName = s.autoName
-            session.done = s.done
-            session.favorite = s.favorite
         }
         if (_sessions.isNotEmpty()) publisher.structureChanged()
     }
@@ -133,6 +155,64 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         return session
     }
 
+    /**
+     * Starts a session for a caller of the grid API: it works on [WorkerSpec.prompt] right away and is expected to
+     * report back (see [report]). The user keeps the focus they have.
+     */
+    fun createWorker(spec: WorkerSpec): ClaudeSession {
+        restoreIfNeeded()
+        val id = UUID.randomUUID().toString()
+        // A leading dash would be read as an option of the claude command.
+        Files.writeString(ConversationTracker.promptFile(id), if (spec.prompt.startsWith("-")) " ${spec.prompt}" else spec.prompt)
+        val workDir = project.basePath ?: System.getProperty("user.home")
+        val session = start(id, spec.title, workDir, conversationId = id, resume = false) {
+            it.autoName = false
+            it.owner = spec.owner
+            it.model = spec.model
+            it.permissionMode = spec.permissionMode
+        }
+        // A maximized pane would hide the new one.
+        maximizedId = null
+        persistSessions()
+        publisher.structureChanged()
+        return session
+    }
+
+    /** Submits [text] as the next prompt of an idle session. Returns false if its claude cannot take it right now. */
+    fun sendPrompt(session: ClaudeSession, text: String): Boolean {
+        val terminal = session.terminal ?: return false
+        if (session !in _sessions || session.status != SessionStatus.IDLE && session.status != SessionStatus.ERROR) return false
+        if (!claudeRunning(session) || !terminal.sendPrompt(text)) return false
+        // The old verdict is about the previous prompt.
+        session.report = null
+        persistSessions()
+        setStatus(session, SessionStatus.WORKING)
+        return true
+    }
+
+    /** Records what a worker says about its task; the session counts as finished once its turn ends. */
+    fun report(session: ClaudeSession, outcome: Outcome, summary: String) {
+        if (session !in _sessions) return
+        session.report = SessionReport(outcome, summary, System.currentTimeMillis())
+        persistSessions()
+        publisher.sessionUpdated(session)
+    }
+
+    /** Applies what Claude's hooks (or its title) say about the session. */
+    internal fun setStatus(session: ClaudeSession, status: SessionStatus, detail: String? = null) {
+        if (session !in _sessions || !session.updateStatus(status, detail)) return
+        publisher.sessionUpdated(session)
+        if (status == SessionStatus.IDLE) putAwayFinishedWorker(session)
+    }
+
+    /** A worker that is done makes room for the next one; it waits in the dock for a review. Stays if the user is in it. */
+    private fun putAwayFinishedWorker(session: ClaudeSession) {
+        if (!session.isWorker || session.report?.outcome != Outcome.DONE || session.minimized || focusedId == session.id) return
+        minimize(session, focusNext = false)
+        session.needsAttention = true
+        publisher.sessionUpdated(session)
+    }
+
     /** Recently closed sessions, most recent first. */
     val closedSessions: List<SessionState> get() = state.closed
 
@@ -146,10 +226,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             id, closed.name ?: nextDefaultName(), closed.workDir ?: project.basePath ?: return null,
             knownConversation(id, closed), resume = true,
             index = closed.position.takeIf { it >= 0 } ?: _sessions.size,
-        )
-        session.autoName = closed.autoName
-        session.done = closed.done
-        session.favorite = closed.favorite
+        ) { it.adopt(closed) }
         showStarted(session)
         return session
     }
@@ -182,8 +259,9 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
     private fun start(
         id: String, name: String, workDir: String, conversationId: String?, resume: Boolean, index: Int = _sessions.size,
+        configure: (ClaudeSession) -> Unit = {},
     ): ClaudeSession {
-        val session = add(ClaudeSession(id, name, workDir, conversationId), index)
+        val session = add(ClaudeSession(id, name, workDir, conversationId).also(configure), index)
         launch(session, resume)
         return session
     }
@@ -202,23 +280,28 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         val env = mapOf(
             ConversationTracker.PANE_ENV to session.id,
             ConversationTracker.DIR_ENV to ConversationTracker.dir.toString(),
-        )
+        ) + GridApiAccess.getInstance(project).paneEnv(session.id)
         val terminal = terminalFactory(project, session.workDir, session.name, env)
         session.attach(terminal)
         val conversation = session.conversationId
         session.pristine = !resume && conversation != null
+        val prompt = ConversationTracker.promptFile(session.id).takeIf { Files.isRegularFile(it) }
+        session.awaitingPrompt = !resume && prompt != null
+        setStatus(session, SessionStatus.STARTING)
         // The command is typed into the user's shell, so it has to be spelled for that shell (e.g. no `||` in PowerShell 5.1).
         // The terminal reports its shell a moment later; the command is queued until the shell has started anyway.
         terminal.withShellPath { shellPath ->
             val shell = ShellSyntax.of(shellPath)
             val cmd = (state.claudeCommand?.takeIf { it.isNotBlank() } ?: "claude") +
-                " --settings " + shell.quote(ConversationTracker.settingsFile.toString())
+                options(session, shell)
+            // Without a conversation to resume, the first prompt was never accepted either: it goes with the fresh start.
+            val firstPrompt = prompt?.let { " " + (shell.contentOf(it.toString()) ?: shell.quote(ApiFiles.FETCH_TASK_PROMPT)) }.orEmpty()
             terminal.executeCommand(
                 when {
                     conversation == null -> "$cmd --resume"
                     // --resume fails if the conversation was never written (no prompt sent yet); then start fresh with the same id.
-                    resume -> shell.orElse("$cmd --resume $conversation", "$cmd --session-id $conversation")
-                    else -> "$cmd --session-id $conversation"
+                    resume -> shell.orElse("$cmd --resume $conversation", "$cmd --session-id $conversation$firstPrompt")
+                    else -> "$cmd --session-id $conversation$firstPrompt"
                 }
             )
         }
@@ -233,6 +316,15 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             // The shell exited (e.g. `exit`): drop the pane. Ignore terminations caused by the project closing.
             if (!projectClosing && !project.isDisposed && session in _sessions) close(session)
         }
+    }
+
+    private fun options(session: ClaudeSession, shell: ShellSyntax): String = buildString {
+        // --mcp-config takes any number of values, so another option has to follow it.
+        // A worker needs its tools to report, even if agent control was switched off since it was started.
+        ApiFiles.mcpConfig?.takeIf { agentControl || session.isWorker }?.let { append(" --mcp-config ").append(shell.quote(it.toString())) }
+        append(" --settings ").append(shell.quote(ConversationTracker.settingsFile.toString()))
+        session.model?.let { append(" --model ").append(shell.quote(it)) }
+        session.permissionMode?.let { append(" --permission-mode ").append(shell.quote(it)) }
     }
 
     /** Adopts the conversation the pane's SessionStart hook reported, if it differs from the known one. */
@@ -261,15 +353,32 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     /** Tracks whether Claude is working; finishing while minimized flags the dock chip. */
     private fun updateActivity(session: ClaudeSession, glyph: String?) {
         val busy = glyph != null && glyph != IDLE_GLYPH
+        if (glyph == IDLE_GLYPH && session.status == SessionStatus.STARTING && !session.awaitingPrompt) {
+            setStatus(session, SessionStatus.IDLE)
+        }
         if (busy == session.busy) return
         if (session.busy && !busy && session.minimized) session.needsAttention = true
         session.busy = busy
         if (busy) session.pristine = false
         publisher.sessionUpdated(session)
+        when {
+            busy && session.status != SessionStatus.NEEDS_INPUT -> setStatus(session, SessionStatus.WORKING)
+            // No hook tells about an interrupted turn (Esc); a regular end is reported before this check runs.
+            !busy && session.status == SessionStatus.WORKING -> AppExecutorUtil.getAppScheduledExecutorService().schedule(
+                { ApplicationManager.getApplication().invokeLater({ settleInterrupted(session) }, ModalityState.any(), project.disposed) },
+                INTERRUPT_CHECK_SECONDS, TimeUnit.SECONDS,
+            )
+        }
+    }
+
+    internal fun settleInterrupted(session: ClaudeSession) {
+        if (session.status == SessionStatus.WORKING && !session.busy && !session.inBackground) {
+            setStatus(session, SessionStatus.IDLE, "turn ended without a result, probably interrupted")
+        }
     }
 
     /** Hides the session from the grid; its process keeps running and it waits in the dock. */
-    fun minimize(session: ClaudeSession) {
+    fun minimize(session: ClaudeSession, focusNext: Boolean = true) {
         if (session.minimized || session !in _sessions) return
         session.minimized = true
         session.needsAttention = false
@@ -277,7 +386,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         if (focusedId == session.id) focusedId = visibleSessions.firstOrNull()?.id
         persistSessions()
         publisher.structureChanged()
-        focusedSession?.let { publisher.focusRequested(it) }
+        if (focusNext) focusedSession?.let { publisher.focusRequested(it) }
     }
 
     /** Brings a minimized session back to its grid slot; a dormant one (after a restart) resumes its conversation now. */
@@ -342,10 +451,9 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         if (position < 0) return
         syncConversation(session)
         val fresh = ClaudeSession(session.id, session.name, session.workDir, session.conversationId).also {
-            it.autoName = session.autoName
+            it.adopt(session.toState())
             it.minimized = session.minimized
-            it.done = session.done
-            it.favorite = session.favorite
+            it.lastMessage = session.lastMessage
         }
         // Kill the old process first so the old and the new claude never write the same conversation at once.
         _sessions.removeAt(position)
@@ -364,7 +472,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
      * Terminates the session and parks it in "Recently closed" so it can be resumed later. A session with nothing to
      * come back to (see [worthKeeping]) is dropped instead, so merely opened panes do not pile up in the history.
      */
-    fun close(session: ClaudeSession) {
+    fun close(session: ClaudeSession, focusNext: Boolean = true) {
         val position = _sessions.indexOf(session)
         if (position < 0) return
         syncConversation(session)
@@ -375,8 +483,9 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         val keep = worthKeeping(session)
         if (keep) park(session, position) else ConversationTracker.forget(session.id)
         Disposer.dispose(session)
+        GridApiAccess.getInstance(project).revokePane(session.id)
         publisher.structureChanged()
-        focusedSession?.let { publisher.focusRequested(it) }
+        if (focusNext) focusedSession?.let { publisher.focusRequested(it) }
         if (keep) notifyClosed(session)
     }
 
@@ -529,6 +638,23 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         it.minimized = minimized
         it.done = done
         it.favorite = favorite
+        it.owner = owner
+        it.model = model
+        it.permissionMode = permissionMode
+        it.outcome = report?.outcome?.name
+        it.reportSummary = report?.summary
+        it.reportedAt = report?.at ?: 0L
+    }
+
+    /** Takes over what was saved about a session, apart from its identity and whether it is minimized. */
+    private fun ClaudeSession.adopt(s: SessionState) {
+        autoName = s.autoName
+        done = s.done
+        favorite = s.favorite
+        owner = s.owner
+        model = s.model
+        permissionMode = s.permissionMode
+        report = s.toReport()
     }
 
     override fun dispose() {
@@ -544,6 +670,15 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
         /** How long a reload waits for the old claude to shut down cleanly before killing it. */
         private const val GRACEFUL_STOP_SECONDS = 5L
+
+        /** How long after Claude's title went idle a turn without a Stop hook counts as interrupted. */
+        private const val INTERRUPT_CHECK_SECONDS = 3L
+
+        /** What a saved worker session reported, or null. */
+        internal fun SessionState.toReport(): SessionReport? {
+            val outcome = Outcome.entries.find { it.name == outcome } ?: return null
+            return SessionReport(outcome, reportSummary.orEmpty(), reportedAt)
+        }
 
         /**
          * Claude Code sets the terminal title to "<status glyph> <conversation title>", e.g. "✳ Fix login bug"

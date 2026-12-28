@@ -17,6 +17,7 @@
           <li>Mark a session as done to see at a glance which ones are resolved.</li>
           <li>Star a session as a favorite to make it stand out in the grid, the dock and the closed list.</li>
           <li>Reload a session to pick up changed settings or MCP servers; it restarts Claude and resumes the same conversation.</li>
+          <li>Let Claude or your own tools start sessions for a list of tasks and follow their status, through a built-in MCP server (off until you switch it on).</li>
           <li>Reopen recently closed sessions, or resume any conversation through Claude's picker.</li>
         </ul>
         <p>Requires the <code>claude</code> CLI on your <code>PATH</code>.</p>
@@ -31,6 +32,8 @@
                     factoryClass="dev.claudegrid.ui.ClaudeGridToolWindowFactory"
                     doNotActivateOnStart="true"/>
         <notificationGroup id="Claude Grid" displayType="BALLOON"/>
+        <httpRequestHandler implementation="dev.claudegrid.api.GridHttpHandler"/>
+        <postStartupActivity implementation="dev.claudegrid.api.RefreshExternalAccess"/>
     </extensions>
 
     <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
@@ -118,6 +121,20 @@
                text="Resume Session" description="Restore a minimized or resume a recently closed Claude session"
                icon="AllIcons.Vcs.History"/>
 
+        <action id="ClaudeGrid.ToggleAgentControl" class="dev.claudegrid.actions.ToggleAgentControlAction"
+                text="Let Agents Control the Grid" icon="/icons/agentControl.svg"/>
+        <action id="ClaudeGrid.ConnectExternalTool" class="dev.claudegrid.actions.ConnectExternalToolAction"
+                text="Connect External Tool to Claude Grid…"
+                description="Let a tool outside the grid start Claude sessions here and follow their status (MCP)"/>
+        <action id="ClaudeGrid.DisconnectExternalTool" class="dev.claudegrid.actions.DisconnectExternalToolAction"
+                text="Disconnect External Tool"
+                description="Make the access token of external tools invalid"/>
+        <group id="ClaudeGrid.AgentMenu">
+            <reference ref="ClaudeGrid.ToggleAgentControl"/>
+            <reference ref="ClaudeGrid.ConnectExternalTool"/>
+            <reference ref="ClaudeGrid.DisconnectExternalTool"/>
+        </group>
+
         <group id="ClaudeGrid.Layout" text="Layout" popup="true" icon="AllIcons.Actions.Layout">
             <action id="ClaudeGrid.Layout.Columns" class="dev.claudegrid.actions.LayoutColumnsAction"
                     text="Columns" icon="AllIcons.Actions.SplitVertically"/>
@@ -141,6 +158,8 @@
             <reference ref="ClaudeGrid.ToggleMaximize"/>
             <reference ref="ClaudeGrid.FocusPrevious"/>
             <reference ref="ClaudeGrid.FocusNext"/>
+            <separator/>
+            <reference ref="ClaudeGrid.ToggleAgentControl"/>
         </group>
     </actions>
 </idea-plugin>

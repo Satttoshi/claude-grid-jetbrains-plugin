@@ -62,6 +62,50 @@ class ClaudeSession(
     var favorite: Boolean = false
         internal set
 
+    /** Who created this session through the grid API (a pane id or [EXTERNAL_OWNER]); null if the user did. */
+    var owner: String? = null
+        internal set
+
+    /** Started through the grid API to work on one task and report back. */
+    val isWorker: Boolean get() = owner != null
+
+    /** Launch options of a worker, kept so a reload or restart starts it the same way. */
+    internal var model: String? = null
+    internal var permissionMode: String? = null
+
+    /** Started with a first prompt that Claude has not accepted yet: an idle title does not mean it is finished. */
+    internal var awaitingPrompt: Boolean = false
+
+    /** Claude ended its turn but background tasks will wake it up again. */
+    internal var inBackground: Boolean = false
+
+    var status: SessionStatus = SessionStatus.DORMANT
+        private set
+
+    /** Epoch millis of the last [status] change. */
+    var statusSince: Long = System.currentTimeMillis()
+        private set
+
+    /** What the status is about: the tool that waits for permission, the API error, ... */
+    var statusDetail: String? = null
+        private set
+
+    /** Claude's final message of the last finished turn. */
+    var lastMessage: String? = null
+        internal set
+
+    /** The worker's own verdict on its task; null until it reported. */
+    var report: SessionReport? = null
+        internal set
+
+    internal fun updateStatus(status: SessionStatus, detail: String?): Boolean {
+        if (status == this.status && detail == statusDetail) return false
+        if (status != this.status) statusSince = System.currentTimeMillis()
+        this.status = status
+        statusDetail = detail
+        return true
+    }
+
     var terminal: EmbeddedTerminal? = null
         private set
 

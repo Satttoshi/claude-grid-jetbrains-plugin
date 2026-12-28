@@ -1,8 +1,10 @@
 package dev.claudegrid.session
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.logger
+import dev.claudegrid.api.ApiFiles
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -16,6 +18,8 @@ import java.util.concurrent.ConcurrentHashMap
  * resume, clear and compact). The hook writes Claude's hook input, which contains `session_id`, to
  * `<[dir]>/<pane id>.json`, and the pid of the `claude` process (the hook shell's parent) to `<pane id>.pid`.
  * Only that one claude launch is affected; no settings file of the user is changed.
+ *
+ * The same settings file forwards Claude's activity to the grid API (see [ApiFiles.statusHooks]).
  */
 object ConversationTracker {
     /** Env vars the hook reads; set in each pane's terminal. */
@@ -30,7 +34,7 @@ object ConversationTracker {
     /** Transcripts above this size are not searched for an answer; they hold a conversation for sure. */
     private const val MAX_SCANNED_TRANSCRIPT = 256 * 1024L
 
-    private val root: Path by lazy { PathManager.getSystemDir().resolve("claude-grid") }
+    internal val root: Path by lazy { PathManager.getSystemDir().resolve("claude-grid") }
     val dir: Path by lazy { root.resolve("conversations").also { Files.createDirectories(it) } }
 
     /** Rewritten once per IDE run, so a plugin update can change the hook. */
@@ -124,10 +128,14 @@ object ConversationTracker {
         try {
             Files.deleteIfExists(dir.resolve("$paneId.json"))
             Files.deleteIfExists(dir.resolve("$paneId.pid"))
+            Files.deleteIfExists(promptFile(paneId))
         } catch (e: Exception) {
             LOG.debug("Cannot delete conversation file of pane $paneId", e)
         }
     }
+
+    /** The first prompt of a pane started through the grid API; the launch command reads it from here. */
+    fun promptFile(paneId: String): Path = dir.resolve("$paneId.prompt")
 
     /** Only ids we produced or validated end up in shell commands. */
     fun isValidId(id: String?): Boolean = id != null && UUID.matches(id)
@@ -139,8 +147,11 @@ object ConversationTracker {
         // The hook's shell is a child of claude, so $PPID is claude's pid (lets a reload stop claude gracefully).
         val command = "if [ -n \"\$$PANE_ENV\" ] && [ -d \"\$$DIR_ENV\" ]; then " +
             "cat > $target.tmp && mv -f $target.tmp $target; echo \"\$PPID\" > $pidFile; fi; true"
-        return """{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":${jsonString(command)}}]}]}}"""
+        val hooks = ApiFiles.statusHooks()
+        hooks.add("SessionStart", ApiFiles.commandHook(command).apply { addAll(hooks.getAsJsonArray("SessionStart")) })
+        return JsonObject().apply {
+            add("hooks", hooks)
+            add("permissions", ApiFiles.permissions())
+        }.toString()
     }
-
-    private fun jsonString(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }

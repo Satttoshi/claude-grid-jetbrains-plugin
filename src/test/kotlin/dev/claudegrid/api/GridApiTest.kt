@@ -1,0 +1,321 @@
+package dev.claudegrid.api
+
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.TestActionEvent
+import dev.claudegrid.actions.ToggleAgentControlAction
+import dev.claudegrid.session.ConversationTracker
+import dev.claudegrid.session.Outcome
+import dev.claudegrid.session.SessionStatus
+import dev.claudegrid.state.ClaudeGridState
+import java.nio.file.Files
+
+/** The tools of the grid API and the status they report. */
+class GridApiTest : GridApiTestCase() {
+    private fun toolNames(caller: Caller) = request(caller, "tools/list").get()!!.getAsJsonObject("result").getAsJsonArray("tools")
+        .map { it.asJsonObject.string("name")!! }
+
+    fun `test controllers and workers get different tools and instructions`() {
+        val worker = createWorker()
+        assertContainsElements(toolNames(Caller.External), GridApi.CREATE_SESSION, GridApi.WATCH_SESSIONS)
+        assertDoesntContain(toolNames(Caller.External), GridApi.REPORT_RESULT)
+        assertSameElements(toolNames(Caller.Pane(worker.id)), GridApi.REPORT_RESULT, GridApi.GET_TASK)
+        assertContainsElements(toolNames(Caller.Pane(manager.createSession().id)), GridApi.CREATE_SESSION)
+
+        fun instructions(caller: Caller) = request(caller, "initialize").get()!!.getAsJsonObject("result").string("instructions")!!
+        assertTrue(GridApi.REPORT_RESULT in instructions(Caller.Pane(worker.id)))
+        assertTrue(GridApi.CREATE_SESSION in instructions(Caller.External))
+        // Claude Code cuts both off at this length.
+        assertTrue(listOf(Caller.External, Caller.Pane(worker.id)).all { instructions(it).length < 2048 })
+    }
+
+    fun `test protocol basics`() {
+        assertEquals("2025-06-18", request(Caller.External, "initialize", """{"protocolVersion":"2025-06-18"}""").get()!!
+            .getAsJsonObject("result").string("protocolVersion"))
+        assertEquals("2025-11-25", request(Caller.External, "initialize", """{"protocolVersion":"1999-01-01"}""").get()!!
+            .getAsJsonObject("result").string("protocolVersion"))
+        assertEquals(-32601, request(Caller.External, "server/discover").get()!!.getAsJsonObject("error").get("code").asInt)
+        assertNull(GridApi.getInstance(project).mcp.handle(parse("""{"jsonrpc":"2.0","method":"notifications/initialized"}"""), Caller.External).get())
+        assertTrue("Unknown tool" in failure(Caller.External, "nope"))
+    }
+
+    fun `test a worker starts with its prompt and options and keeps the focus where it is`() {
+        val mine = manager.createSession()
+        val worker = createWorker(extra = ""","model":"sonnet","permissionMode":"acceptEdits"""")
+        val prompt = ConversationTracker.promptFile(worker.id)
+        assertEquals("Fix the \"jump\" bug", Files.readString(prompt))
+        assertEquals(
+            "claude --mcp-config '${ApiFiles.mcpConfig}' --settings '${ConversationTracker.settingsFile}' --model 'sonnet' " +
+                "--permission-mode 'acceptEdits' --session-id ${worker.id} \"\$(cat '$prompt')\"",
+            terminals.last().commands.single(),
+        )
+        assertEquals("Fix jump", worker.name)
+        assertEquals(mine.id, manager.focusedId)
+    }
+
+    fun `test a shell that cannot pass the prompt lets the worker fetch it`() {
+        shellPath = "powershell.exe"
+        val worker = createWorker()
+        assertTrue(terminals.last().commands.single().endsWith(" '${ApiFiles.FETCH_TASK_PROMPT}'"))
+        assertEquals("Fix the \"jump\" bug", call(Caller.Pane(worker.id), GridApi.GET_TASK).string("task"))
+    }
+
+    fun `test arguments are checked`() {
+        fun create(extra: String) = failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T","prompt":"P"$extra}""")
+        assertTrue("permissionMode" in create(""","permissionMode":"bypassPermissions""""))
+        assertTrue("model" in create(""","model":"x'; rm -rf /""""))
+        assertTrue("prompt" in failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T"}"""))
+        assertTrue("too long" in failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T","prompt":"${"x".repeat(100_001)}"}"""))
+        assertEmpty(manager.sessions)
+    }
+
+    fun `test agent control is off until the user switches it on`() {
+        assertFalse(ClaudeGridState().state.agentControl)
+        manager.agentControl = false
+        val session = manager.createSession()
+        assertFalse("--mcp-config" in terminals.last().commands.single())
+        for (caller in listOf(Caller.External, Caller.Pane(session.id))) {
+            assertTrue("switched off" in failure(caller, GridApi.LIST_SESSIONS))
+            assertTrue("switched off" in failure(caller, GridApi.CREATE_SESSION, """{"title":"T","prompt":"P"}"""))
+        }
+        // The status is tracked all the same, so it is right when agent control is switched on.
+        hook(session, "UserPromptSubmit")
+        assertEquals(SessionStatus.WORKING, session.status)
+
+        manager.agentControl = true
+        manager.reload(session)
+        assertTrue("--mcp-config" in terminals.last().commands.single())
+        call(Caller.Pane(session.id), GridApi.LIST_SESSIONS)
+    }
+
+    fun `test the switch shows its state`() {
+        val action = ToggleAgentControlAction()
+        fun icon() = TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project)).also(action::update).presentation.icon
+        assertSame(ToggleAgentControlAction.ACTIVE_ICON, icon())
+        manager.agentControl = false
+        assertSame(ToggleAgentControlAction.INACTIVE_ICON, icon())
+    }
+
+    fun `test switching agent control off ends waiting but lets a running worker report`() {
+        val worker = createWorker()
+        val answer = callLater(Caller.External, GridApi.WAIT_FOR_SESSIONS, """{"ids":["${worker.id}"]}""")
+        manager.agentControl = false
+        assertTrue(result(answer).get("timedOut").asBoolean)
+        assertTrue("switched off" in failure(Caller.External, GridApi.CLOSE_SESSION, """{"id":"${worker.id}"}"""))
+        finish(worker)
+        assertEquals(Outcome.DONE, worker.report?.outcome)
+        manager.restore(worker)
+        manager.reload(worker)
+        assertTrue("--mcp-config" in terminals.last().commands.single())
+    }
+
+    fun `test only one worker is active at a time`() {
+        val first = createWorker()
+        assertTrue(first.id in failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T","prompt":"P"}"""))
+        hook(first, "PermissionRequest", ""","tool_name":"Bash"""")
+        assertTrue("needs_input" in failure(Caller.External, GridApi.CREATE_SESSION, """{"title":"T","prompt":"P"}"""))
+        finish(first)
+        assertNotSame(first, createWorker())
+    }
+
+    fun `test status follows the hooks`() {
+        val worker = createWorker()
+        assertEquals(SessionStatus.STARTING, worker.status)
+        // Claude's start title must not look like a finished turn while the prompt is still to come.
+        terminals.last().setTitle("✳ Claude Code")
+        assertEquals(SessionStatus.STARTING, worker.status)
+        hook(worker, "UserPromptSubmit")
+        assertEquals(SessionStatus.WORKING, worker.status)
+        hook(worker, "PermissionRequest", ""","tool_name":"Bash"""")
+        hook(worker, "Notification", ""","message":"Claude needs your permission"""")
+        assertEquals(SessionStatus.NEEDS_INPUT, worker.status)
+        assertEquals("permission for Bash", worker.statusDetail)
+        hook(worker, "PostToolUse", ""","tool_name":"Bash"""")
+        assertEquals(SessionStatus.WORKING, worker.status)
+        hook(worker, "StopFailure", ""","error":"rate_limit"""")
+        assertEquals(SessionStatus.ERROR, worker.status)
+        assertEquals("rate_limit", call(Caller.External, GridApi.GET_SESSION, """{"id":"${worker.id}"}""").string("statusDetail"))
+        hook(worker, "SessionEnd", ""","reason":"clear"""")
+        assertEquals(SessionStatus.ERROR, worker.status)
+        hook(worker, "SessionEnd", ""","reason":"prompt_input_exit"""")
+        assertEquals(SessionStatus.EXITED, worker.status)
+    }
+
+    fun `test a failed resume does not count as an exit once claude is back`() {
+        val session = manager.createSession()
+        hook(session, "SessionEnd", ""","reason":"other"""")
+        assertEquals(SessionStatus.EXITED, session.status)
+        hook(session, "SessionStart", ""","source":"startup"""")
+        assertEquals(SessionStatus.IDLE, session.status)
+
+        val worker = createWorker()
+        hook(worker, "SessionStart", ""","source":"startup"""")
+        assertEquals(SessionStatus.STARTING, worker.status)
+        hook(worker, "UserPromptSubmit")
+        hook(worker, "SessionStart", ""","source":"compact"""")
+        assertEquals(SessionStatus.WORKING, worker.status)
+    }
+
+    fun `test the user's own sessions have a status too`() {
+        val session = manager.createSession()
+        terminals.last().setTitle("✳ Claude Code")
+        assertEquals(SessionStatus.IDLE, session.status)
+        terminals.last().setTitle("⠂ Fix login bug")
+        assertEquals(SessionStatus.WORKING, session.status)
+        assertNull(hook(session, "Stop"))
+        assertEquals(SessionStatus.IDLE, session.status)
+    }
+
+    fun `test an interrupted turn settles without a hook`() {
+        val worker = createWorker()
+        hook(worker, "UserPromptSubmit")
+        terminals.last().setTitle("⠂ Fix jump")
+        manager.settleInterrupted(worker)
+        assertEquals(SessionStatus.WORKING, worker.status)
+        terminals.last().setTitle("✳ Fix jump")
+        manager.settleInterrupted(worker)
+        assertEquals(SessionStatus.IDLE, worker.status)
+        assertNull(worker.report)
+    }
+
+    fun `test a worker that forgets its report is reminded once`() {
+        val worker = createWorker()
+        hook(worker, "UserPromptSubmit")
+        assertEquals("block", hook(worker, "Stop", ""","stop_hook_active":false""")!!.string("decision"))
+        assertEquals(SessionStatus.WORKING, worker.status)
+        assertNull(hook(worker, "Stop", ""","stop_hook_active":true,"last_assistant_message":"Hm""""))
+        assertEquals(SessionStatus.IDLE, worker.status)
+        assertEquals("Hm", worker.lastMessage)
+    }
+
+    fun `test background tasks keep a worker busy only until it reported`() {
+        val worker = createWorker()
+        hook(worker, "UserPromptSubmit")
+        val tasks = ""","stop_hook_active":true,"background_tasks":[{"id":"1","type":"shell"}]"""
+        hook(worker, "Stop", tasks)
+        assertEquals(SessionStatus.WORKING, worker.status)
+        manager.settleInterrupted(worker)
+        assertEquals(SessionStatus.WORKING, worker.status)
+        call(Caller.Pane(worker.id), GridApi.REPORT_RESULT, """{"outcome":"done","summary":"ok"}""")
+        hook(worker, "Stop", tasks)
+        assertEquals(SessionStatus.IDLE, worker.status)
+    }
+
+    fun `test waiting returns the report once the turn has ended`() {
+        val worker = createWorker()
+        val answer = callLater(Caller.External, GridApi.WAIT_FOR_SESSIONS, """{"ids":["${worker.id}"]}""")
+        hook(worker, "UserPromptSubmit")
+        call(Caller.Pane(worker.id), GridApi.REPORT_RESULT, """{"outcome":"done","summary":"Jump works"}""")
+        assertFalse(answer.isDone)
+        hook(worker, "Stop", ""","last_assistant_message":"All done"""")
+        val session = result(answer).getAsJsonArray("sessions").single().asJsonObject
+        assertEquals("idle", session.string("status"))
+        assertEquals("All done", session.string("lastMessage"))
+        assertEquals("done", session.getAsJsonObject("report").string("outcome"))
+        assertEquals("Jump works", session.getAsJsonObject("report").string("summary"))
+    }
+
+    fun `test waiting ends when the session is closed or needs input`() {
+        val worker = createWorker()
+        val input = callLater(Caller.External, GridApi.WAIT_FOR_SESSIONS, """{"ids":["${worker.id}"]}""")
+        hook(worker, "PreToolUse", ""","tool_name":"AskUserQuestion"""")
+        assertEquals("needs_input", result(input).getAsJsonArray("sessions").single().asJsonObject.string("status"))
+
+        hook(worker, "PostToolUse")
+        val closed = callLater(Caller.External, GridApi.WAIT_FOR_SESSIONS, """{"ids":["${worker.id}"]}""")
+        manager.close(worker)
+        assertEquals("closed", result(closed).getAsJsonArray("sessions").single().asJsonObject.string("status"))
+    }
+
+    fun `test waiting can go on while the user has to answer`() {
+        val worker = createWorker()
+        hook(worker, "PermissionRequest", ""","tool_name":"Bash"""")
+        val arguments = """{"ids":["${worker.id}"],"returnOnNeedsInput":false}"""
+        val answer = callLater(Caller.External, GridApi.WAIT_FOR_SESSIONS, arguments)
+        assertFalse(answer.isDone)
+        hook(worker, "PostToolUse")
+        hook(worker, "PermissionRequest", ""","tool_name":"Edit"""")
+        assertFalse(answer.isDone)
+        finish(worker)
+        assertEquals("idle", result(answer).getAsJsonArray("sessions").single().asJsonObject.string("status"))
+    }
+
+    fun `test waiting for an unused session of the user that is closed`() {
+        val session = manager.createSession()
+        val answer = callLater(Caller.External, GridApi.WAIT_FOR_SESSIONS, """{"ids":["${session.id}"]}""")
+        manager.close(session)
+        assertEquals("closed", result(answer).getAsJsonArray("sessions").single().asJsonObject.string("status"))
+    }
+
+    fun `test waiting times out`() {
+        val worker = createWorker()
+        val answer = callLater(Caller.External, GridApi.WAIT_FOR_SESSIONS, """{"ids":["${worker.id}"],"timeoutSeconds":0}""")
+        PlatformTestUtil.waitWithEventsDispatching("no timeout", { answer.isDone }, 10)
+        assertTrue(result(answer).get("timedOut").asBoolean)
+        assertTrue("No session" in failure(Caller.External, GridApi.WAIT_FOR_SESSIONS, """{"ids":["nope"]}"""))
+    }
+
+    fun `test a dashboard sees every change once`() {
+        val worker = createWorker()
+        val first = call(Caller.External, GridApi.WATCH_SESSIONS)
+        val next = callLater(Caller.External, GridApi.WATCH_SESSIONS, """{"since":${first.get("revision")}}""")
+        assertFalse(next.isDone)
+        hook(worker, "UserPromptSubmit")
+        val changed = result(next)
+        assertEquals("working", changed.getAsJsonArray("sessions").single().asJsonObject.string("status"))
+        assertTrue(changed.get("revision").asLong > first.get("revision").asLong)
+    }
+
+    fun `test a finished worker goes to the dock unless it did not succeed or the user is in it`() {
+        val mine = manager.createSession()
+        val done = createWorker().also { finish(it) }
+        assertTrue(done.minimized)
+        assertTrue(done.needsAttention)
+        assertFalse(done.done)
+        assertEquals(mine.id, manager.focusedId)
+        assertFalse(createWorker().also { finish(it, "blocked") }.minimized)
+        val watched = createWorker()
+        manager.focusedId = watched.id
+        finish(watched)
+        assertFalse(watched.minimized)
+    }
+
+    fun `test a follow-up needs an idle session and a new report`() {
+        val worker = createWorker()
+        val message = """{"id":"${worker.id}","message":"Also fix the landing"}"""
+        assertTrue("starting" in failure(Caller.External, GridApi.SEND_MESSAGE, message))
+        finish(worker, "blocked")
+        call(Caller.External, GridApi.SEND_MESSAGE, message)
+        assertEquals(listOf("Also fix the landing"), terminals.last().prompts)
+        assertEquals(SessionStatus.WORKING, worker.status)
+        assertNull(worker.report)
+        finish(worker, "blocked")
+        manager.claudeRunning = { false }
+        failure(Caller.External, GridApi.SEND_MESSAGE, message)
+        assertEquals(1, terminals.last().prompts.size)
+    }
+
+    fun `test callers control only what they started`() {
+        val mine = manager.createSession()
+        val other = manager.createSession()
+        val worker = createWorker(Caller.Pane(mine.id))
+        val arguments = """{"id":"${worker.id}"}"""
+        assertTrue("not started by you" in failure(Caller.Pane(other.id), GridApi.CLOSE_SESSION, arguments))
+        assertTrue("not started by you" in failure(Caller.External, GridApi.CLOSE_SESSION, """{"id":"${mine.id}"}"""))
+        assertEquals("closed", call(Caller.Pane(mine.id), GridApi.CLOSE_SESSION, arguments).string("status"))
+        assertSameElements(manager.sessions, mine, other)
+    }
+
+    fun `test the report survives reload, close and reopen`() {
+        val worker = createWorker(extra = ""","model":"sonnet"""").also { finish(it, "blocked") }
+        assertEquals("BLOCKED", ClaudeGridState.getInstance(project).state.sessions.single().outcome)
+        manager.reload(worker)
+        val fresh = manager.sessions.single()
+        assertEquals(Outcome.BLOCKED, fresh.report?.outcome)
+        assertTrue(fresh.isWorker)
+        assertTrue(terminals.last().commands.single().contains(" --model 'sonnet' --resume ${worker.id} || "))
+        manager.close(fresh)
+        assertEquals("Jump works", call(Caller.External, GridApi.GET_SESSION, """{"id":"${worker.id}"}""").getAsJsonObject("report").string("summary"))
+        assertEquals("Jump works", manager.reopen(worker.id)!!.report?.summary)
+    }
+}

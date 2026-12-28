@@ -10,6 +10,7 @@ enum class ShellSyntax {
     POSIX {
         override fun quote(s: String) = "'" + s.replace("'", "'\\''") + "'"
         override fun orElse(first: String, fallback: String) = "$first || $fallback"
+        override fun contentOf(path: String) = "\"\$(cat ${quote(path)})\""
     },
 
     /** Windows PowerShell 5.1 and PowerShell 7; the 5.1 spelling works in both. */
@@ -29,6 +30,12 @@ enum class ShellSyntax {
 
     /** A command line that runs [first] and, only if that fails, [fallback]. */
     abstract fun orElse(first: String, fallback: String): String
+
+    /**
+     * The content of the text file [path] as one argument, or null if this shell cannot pass arbitrary text to a
+     * program: cmd has no such thing, and Windows PowerShell 5.1 loses double quotes inside arguments.
+     */
+    open fun contentOf(path: String): String? = null
 
     companion object {
         private val SHELL = Regex("""(?:^|[\\/"'\s])(powershell|pwsh|cmd)(?:\.exe)?(?=$|["'\s])""", RegexOption.IGNORE_CASE)
