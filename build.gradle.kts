@@ -51,6 +51,16 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>0.7.0</h3>
+            <ul>
+              <li>Let agents control the grid: Claude can open sessions for a list of tasks, wait for their results and
+                  send follow-ups, through a built-in MCP server. One task runs at a time; a finished session moves to
+                  the dock.</li>
+              <li>Off by default: switch it on per project with the robot button in the toolbar, which is green while
+                  it is on.</li>
+              <li>Connect a tool outside the grid, such as a pipeline or a dashboard, from the tool window's menu. It can
+                  start sessions and follow the status of all sessions live.</li>
+            </ul>
             <h3>0.6.0</h3>
             <ul>
               <li>Star a session as a favorite: a star button in the pane header (or the dock chip's context menu)
