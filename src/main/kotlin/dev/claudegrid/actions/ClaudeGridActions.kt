@@ -358,9 +358,15 @@ class ToggleAgentControlAction : DumbAwareToggleAction() {
     override fun update(e: AnActionEvent) {
         super.update(e)
         e.presentation.isEnabled = e.project != null
-        // The button has no room for its state in words; the menu shows a check mark.
+        // The button has no room for its state in words.
         e.presentation.description = if (isSelected(e)) ON else OFF
-        e.presentation.icon = if (isSelected(e)) ACTIVE_ICON else INACTIVE_ICON
+        // A menu shows a check mark, but only without an icon: it draws a box around the icon of a selected item, which
+        // covers the start of the text.
+        e.presentation.icon = when {
+            !e.isFromActionToolbar -> null
+            isSelected(e) -> ACTIVE_ICON
+            else -> INACTIVE_ICON
+        }
     }
 
     override fun isSelected(e: AnActionEvent): Boolean = e.manager?.agentControl == true
@@ -387,16 +393,25 @@ class ToggleAgentControlAction : DumbAwareToggleAction() {
     }
 }
 
-/** How many sessions agents may have active at once, if they ask for parallel work. */
+/**
+ * How many sessions agents may have active at once, if they ask for parallel work. Part of agent control, so it is
+ * greyed out while that is off; the user's own sessions are never limited, which the menu says as well.
+ */
 class ParallelLimitGroup : ActionGroup(), DumbAware {
-    private val limits: Array<AnAction> = Array(ClaudeGridState.MAX_PARALLEL) { ParallelLimitAction(it + 1) }
+    private val children: Array<AnAction> =
+        arrayOf<AnAction>(Separator.create("Sessions You Open Yourself Do Not Count")) +
+            (1..ClaudeGridState.MAX_PARALLEL).map(::ParallelLimitAction)
 
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
-    override fun getChildren(e: AnActionEvent?): Array<AnAction> = limits
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabled = e.manager?.agentControl == true
+    }
+
+    override fun getChildren(e: AnActionEvent?): Array<AnAction> = children
 }
 
 private class ParallelLimitAction(private val limit: Int) :
-    DumbAwareToggleAction(if (limit == 1) "1 (No Parallel Work)" else "$limit") {
+    DumbAwareToggleAction(if (limit == 1) "1 (One at a Time)" else "$limit") {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun isSelected(e: AnActionEvent): Boolean = e.manager?.maxParallel == limit
     override fun setSelected(e: AnActionEvent, state: Boolean) {

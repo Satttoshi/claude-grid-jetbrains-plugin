@@ -55,9 +55,12 @@ intellijPlatform {
             <ul>
               <li>Agents can work in parallel: a caller that sets <code>parallel</code> starts a session next to active
                   ones. Without it, one task still runs at a time.</li>
-              <li>You set how many agent sessions may be active at once, under "Parallel Agent Sessions" in the tool
-                  window's menu (3 by default, 1 rules out parallel work). A change takes effect at once.</li>
+              <li>You set how many sessions agents may have active at once, under "Sessions Agents Can Run at Once" in the
+                  tool window's menu (3 by default, 1 rules out parallel work). Sessions you open yourself do not
+                  count. A change takes effect at once.</li>
               <li>Agents and connected tools can see the limit and how many more sessions can start.</li>
+              <li>The menu entry "Let Agents Control the Grid" shows a check mark while it is on, instead of an icon
+                  that covered its text.</li>
             </ul>
             <h3>0.7.0</h3>
             <ul>

@@ -261,7 +261,7 @@ internal class GridApi(private val project: Project) : Disposable {
         val active = activeWorkers()
         if (active.size < manager.maxParallel) return
         throw ToolException(
-            "The user allows at most ${manager.maxParallel} active at once, and these are: " +
+            "The user allows agents at most ${manager.maxParallel} active at once, and these are: " +
                 active.joinToString { "\"${it.name}\" (${it.id}, ${it.status.id})" } +
                 ". Wait for one with $WAIT_FOR_SESSIONS, or close one."
         )

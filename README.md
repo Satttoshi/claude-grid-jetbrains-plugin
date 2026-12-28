@@ -66,7 +66,7 @@ Every session in the grid then gets the `claude-grid` MCP server, so Claude can 
 A session started this way reports `done`, `blocked` or `failed` with a summary. If it is done, its pane moves to the dock for you to review; otherwise it stays open. The rules:
 
 - One task at a time by default: a second session is refused while one is still working or waiting for input, because they share the working copy.
-- With `parallel: true` a session starts next to active ones, up to the limit in the ⋮ menu under "Parallel Agent Sessions" (1 to 8, 3 by default, 1 rules out parallel work). Only you can change the limit, which takes effect at once; follow-up prompts count towards it too. Parallel sessions still edit the same files, so use it for tasks that do not overlap.
+- With `parallel: true` a session starts next to active ones, up to the limit in the ⋮ menu under "Sessions Agents Can Run at Once" (1 to 8, 3 by default, 1 rules out parallel work). It can be set while "Let Agents Control the Grid" is on, and sessions you open yourself do not count. Only you can change the limit, which takes effect at once; follow-up prompts count towards it too. Parallel sessions still edit the same files, so use it for tasks that do not overlap.
 - Claude asks you before it creates, messages or closes a session, unless you allow it for good. Reading the status needs no confirmation.
 - A caller can only message or close sessions that were started through the API, never your own. Sessions started this way cannot start others, and `bypassPermissions` is not available.
 

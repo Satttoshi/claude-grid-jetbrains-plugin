@@ -3,8 +3,11 @@ package dev.claudegrid.api
 import com.google.gson.JsonObject
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.actionSystem.Toggleable
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
@@ -95,11 +98,22 @@ class GridApiTest : GridApiTestCase() {
     }
 
     fun `test the switch shows its state`() {
-        val action = ToggleAgentControlAction()
-        fun icon() = TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project)).also(action::update).presentation.icon
-        assertSame(ToggleAgentControlAction.ACTIVE_ICON, icon())
+        val action = ActionManager.getInstance().getAction("ClaudeGrid.ToggleAgentControl")
+        fun shown(kind: ActionUiKind) = AnActionEvent.createEvent(
+            SimpleDataContext.getProjectContext(project), action.templatePresentation.clone(), "ClaudeGridTest", kind, null,
+        ).also(action::update).presentation
+        assertSame(ToggleAgentControlAction.ACTIVE_ICON, shown(ActionUiKind.TOOLBAR).icon)
+        // With an icon the menu would draw a box over the text instead of a check mark.
+        shown(ActionUiKind.POPUP).let {
+            assertNull(it.icon)
+            assertTrue(Toggleable.isSelected(it))
+        }
         manager.agentControl = false
-        assertSame(ToggleAgentControlAction.INACTIVE_ICON, icon())
+        assertSame(ToggleAgentControlAction.INACTIVE_ICON, shown(ActionUiKind.TOOLBAR).icon)
+        shown(ActionUiKind.POPUP).let {
+            assertNull(it.icon)
+            assertFalse(Toggleable.isSelected(it))
+        }
     }
 
     fun `test switching agent control off ends waiting but lets a running worker report`() {
@@ -170,14 +184,21 @@ class GridApiTest : GridApiTestCase() {
 
     fun `test the user sets the parallel limit in the menu`() {
         assertEquals(ClaudeGridState.DEFAULT_MAX_PARALLEL, manager.maxParallel)
-        val limits = (ActionManager.getInstance().getAction("ClaudeGrid.ParallelLimit") as ActionGroup).getChildren(null)
+        val group = ActionManager.getInstance().getAction("ClaudeGrid.ParallelLimit") as ActionGroup
+        val limits = group.getChildren(null).filterIsInstance<ToggleAction>()
         fun event(action: AnAction) = TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project))
-        fun selected() = limits.map { it as ToggleAction }.filter { it.isSelected(event(it)) }.map { it.templatePresentation.text }
+        fun selected() = limits.filter { it.isSelected(event(it)) }.map { it.templatePresentation.text }
         assertEquals(listOf("3"), selected())
-        limits[4].let { (it as ToggleAction).setSelected(event(it), true) }
+        limits[4].let { it.setSelected(event(it), true) }
         assertEquals(5, manager.maxParallel)
         assertEquals(5, ClaudeGridState.getInstance(project).state.maxParallel)
         assertEquals(listOf("5"), selected())
+
+        // The limit is about what agents start, so it can only be set while they may.
+        fun enabled() = event(group).also(group::update).presentation.isEnabled
+        assertTrue(enabled())
+        manager.agentControl = false
+        assertFalse(enabled())
     }
 
     fun `test status follows the hooks`() {
