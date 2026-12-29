@@ -19,6 +19,12 @@ Claude Grid is an IntelliJ Platform plugin (Kotlin) that hosts several `claude` 
 ./gradlew test --tests 'dev.claudegrid.session.ClaudeTitleTest'
 ```
 
+The page of the board (`board/`) is built by Gradle, which downloads Node itself (`nodeVersion`). To work on the page alone, in a normal browser with invented tasks:
+
+```bash
+cd board && npm ci && npm run dev    # ?look=light, ?quiet (nothing happens by itself), ?empty
+```
+
 Tests: plain JUnit 4 for pure functions (`ClaudeTitleTest`), `BasePlatformTestCase` (`TestFrameworkType.Platform`) where the IDE is needed (`ConversationTrackerTest`). Tests never start a real terminal: `ClaudeSessionManager.terminalFactory` can be swapped for `FakeTerminal` (src/test), which records commands and fires title changes / termination.
 
 Working rule: after every change run `./gradlew buildPlugin test`, then ask the user to test via `./gradlew runIde`.
@@ -45,9 +51,10 @@ Package `dev.claudegrid`:
 - **`ui/GridPanel`**: builds nested `JBSplitter`s from the session list and `LayoutMode`. A rebuild creates new splitters only and **re-parents existing `SessionPane`s**; never recreate or dispose a terminal widget to change layout, because that kills the running `claude` process. Maximize hides other panes without disposing them. Also tracks the focused pane via the AWT focus owner. Reordering: dragging a pane header onto another pane calls `ClaudeSessionManager.move` (plain mouse listeners on the header, no Swing DnD); the order of `sessions` is the grid order and is persisted.
 - **`ui/SessionPane`**: header (name, favorite, done, reload, minimize, maximize, close; double-click to rename, drag to reorder) plus the embedded terminal component.
 - **`ui/SessionDock`**: strip below the grid with a chip per minimized session (click restores, right-click for Restore/Rename/Close).
-- **`ui/ClaudeGridToolWindowFactory`**: the only grid host. Only one host may exist at a time since hosts re-parent the same terminal components (the earlier editor-tab host was removed, see commit 7f286aa).
+- **`ui/ClaudeGridToolWindowFactory`**: the only grid host (its content is `GridWithBoard`, the grid with the board beside it). Only one host may exist at a time since hosts re-parent the same terminal components (the earlier editor-tab host was removed, see commit 7f286aa).
 - **`state/ClaudeGridState`**: `SimplePersistentStateComponent` stored in the workspace file: open sessions, recently closed sessions (with grid position, capped at `MAX_CLOSED`), layout, splitter proportions keyed by `"<layout>:<count>:<path>"`, and the claude command. Restore happens lazily when the grid is first opened, not at IDE startup.
 - **`actions/ClaudeGridActions.kt`**: all actions, registered in `plugin.xml` (toolbar group `ClaudeGrid.Toolbar`).
+- **`board/`**: the task board beside the panes, see below.
 - **`compat/TerminalCompat.kt`**: the **only** place that touches the terminal plugin API. Keep all experimental/internal terminal API usage isolated here. `EmbeddedTerminal` is an interface; `ReworkedTerminal` is the real implementation.
 
 ### Minimize vs. close
@@ -89,6 +96,18 @@ An MCP server in the plugin lets agents and external tools start sessions and fo
 - A worker that reported `done` is minimized unless the user is in its pane; changes made through the API must not take the focus (`focusNext = false`). The done mark stays the user's.
 - The first prompt goes through `<pane id>.prompt` and `"$(cat ...)"`; shells that cannot do that make the worker call `get_task`.
 - `reopen_session` (`ClaudeSessionManager.reopenAsWorker`) resumes any closed session, also the user's, with a new prompt and makes it a worker of the caller. The prompt replaces the content of `<pane id>.prompt` and goes with `--resume` only for that launch (`newPrompt`); a later reload or restart must not send it again. It is refused when the conversation is unknown, open in another pane or deleted by Claude. `list_closed_sessions` finds the ids.
+
+### Board (package `board/`, page in `board/`)
+
+A task board to the right of the panes, off by default and per project (`GridState.board`, `ClaudeGrid.EnableBoard` in the ⋮ menu). While it is off there is no button and no browser. **The tasks are still invented** (`board/src/standin.ts`), also inside the IDE.
+
+- **The page** is TypeScript, React and Vite, built into one HTML file that ships in the plugin (`/board/index.html`). It must not load anything: `BoardPage` adds a content security policy and the IDE's own fonts, which the browser cannot find by itself. Texts of tasks and agents are data: show them as text, never as HTML.
+- **`board/src/bridge.ts`** is the contract between page and plugin, with one version number that `BoardPage.VERSION` has to match. What the page needs for its first picture (look, drafts, open task) is written into the HTML, so nothing flashes or jumps.
+- **`compat/JcefCompat.kt`** is the only place that touches JCEF. It is the application service `BoardBrowsers`, registered in `claude-grid-jcef.xml`, which is only loaded with the optional plugin `com.intellij.modules.jcef`. Without it, or if JCEF is not supported, `BoardPanel` says why in one line. Tests replace the service with `FakeBrowsers`; no test starts a browser.
+- **`ui/GridWithBoard`** is the content of the tool window: `GridPanel`, a divider and `BoardPanel`, which is created when it is seen for the first time. The board keeps its width in pixels. In a narrow window one of the two is in front; the grid is only hidden for that, never moved to another parent.
+- **Focus**: the board never takes it by itself. `ClaudeGrid.ToggleBoard` works like the IDE's tool window shortcuts (show and focus, focus, hide and go back); its button leaves the focus alone. Escape belongs to the page (`BoardPanel.processKeyBinding`), otherwise the tool window would go to the editor. Actions on the focused pane extend `FocusedPaneAction` and are off while the board has the focus.
+- **Look**: `BoardColours` takes the colours of the theme and corrects those that cannot be read (contrast 4.5) or told apart. JCEF draws in the zoom of the IDE by itself, so the font size is passed unscaled. The page follows "reduce motion" of the system.
+- Colours, texts and movement of the page are checked with pictures at 360, 420 and 700 px in both themes before a change is done.
 
 ### Shortcuts inside the terminal
 

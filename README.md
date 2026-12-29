@@ -13,13 +13,14 @@ A JetBrains IDE plugin that shows several [Claude Code](https://docs.claude.com/
 - Mark a session as done (check button in the pane header, or the dock chip's context menu) to see at a glance which sessions are resolved. The mark is kept across restarts, reloads and close/reopen.
 - Star a session as a favorite (star button in the pane header, or the dock chip's context menu) to make it stand out: the pane gets a highlighted header and border, and the star shows on the pane, its dock chip and its entry in the closed lists, and is kept like the done mark.
 - Let Claude or your own tools start sessions and follow their status through an MCP server, if you switch it on (see [below](#let-agents-and-tools-run-sessions-mcp)).
+- A task board beside the panes, if you switch it on (see [below](#task-board)). Preview: its tasks are still invented.
 - Reopen recently closed sessions, or resume any conversation through Claude's own picker.
 
 ## Requirements
 
 - IntelliJ-based IDE, build 262 (2026.2) or newer, with the bundled Terminal plugin.
 - The `claude` CLI on your `PATH`.
-- JDK 25 for building (provisioned automatically by Gradle).
+- JDK 25 and Node.js for building (both provisioned automatically by Gradle).
 
 ## Install
 
@@ -47,6 +48,21 @@ Open the grid via Tools → Open Claude Grid or the "Claude Grid" tool window on
 | Focus Next / Previous Pane | `Ctrl+Alt+Shift+]` / `Ctrl+Alt+Shift+[` |
 | Move Pane Forward / Backward | `Ctrl+Alt+Shift+.` / `Ctrl+Alt+Shift+,` |
 | Reopen Closed Session | `Ctrl+Alt+Shift+T` |
+| Show / Hide Task Board (if it is switched on) | `Ctrl+Alt+Shift+B` |
+
+## Task board
+
+Switch on "Task Board" in the ⋮ menu of the tool window. The setting belongs to the project and is off by default. The board then sits to the right of the panes; drag the line between them to change its width. In a narrow window its button switches between panes and board.
+
+This is a preview of how it looks and feels: the tasks are invented, no agent is started and nothing is saved except what you have typed and which task is open.
+
+| Key | On the board |
+| --- | --- |
+| `Up` / `Down` | Choose a task |
+| `Enter` | Do its next step: approve, start, answer, accept |
+| `Escape` | Go back to the pane you came from |
+
+The board needs the IDE's built-in browser (JCEF). Without it the grid works as before, and the board says why it is not there.
 
 ## Let agents and tools run sessions (MCP)
 
