@@ -1,6 +1,7 @@
 package dev.claudegrid.board
 
 import com.google.gson.Gson
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.ide.BrowserUtil
@@ -17,6 +18,9 @@ import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.claudegrid.session.ClaudeGridListener
+import dev.claudegrid.session.ClaudeSession
+import dev.claudegrid.session.ClaudeSessionManager
 import java.awt.BorderLayout
 import java.awt.KeyboardFocusManager
 import java.awt.event.HierarchyEvent
@@ -31,17 +35,31 @@ import javax.swing.Timer
 
 /**
  * The board: a web page in the IDE's browser, or one line that says why there is none. Creating it starts the browser, so
- * that is done when the board is seen for the first time. [leave] goes back to the pane the user came from.
+ * that is done when the board is seen for the first time. [leave] goes back to the pane the user came from, [showPane] brings
+ * the pane of a task to the front, with the focus or without.
  */
-class BoardPanel(private val project: Project, private val leave: () -> Unit) : JPanel(BorderLayout()), Disposable {
+class BoardPanel(
+    private val project: Project,
+    private val leave: () -> Unit,
+    private val showPane: (ClaudeSession, Boolean) -> Unit,
+) : JPanel(BorderLayout()), Disposable {
     private val focusManager = IdeFocusManager.getInstance(project)
+    private val manager = ClaudeSessionManager.getInstance(project)
     private val board = BoardManager.getInstance(project)
+    private val tasks = BoardTasks.getInstance(project)
+    private val publisher get() = project.messageBus.syncPublisher(ClaudeGridListener.TOPIC)
     private var look = BoardLook.ofTheme()
     private var browser: BoardBrowser? = null
 
     /** The page is drawn and listens. */
     private var ready = false
     private var focusWhenReady = false
+
+    /** The tasks as the page knows them. */
+    private var told: JsonObject? = null
+
+    /** When the user went back to the pane they came from. That does not choose its task. */
+    private var leftAt = 0L
 
     @Volatile
     private var gone = false
@@ -63,6 +81,7 @@ class BoardPanel(private val project: Project, private val leave: () -> Unit) : 
             loading.isRepeats = false
             loading.start()
             followLook()
+            followTasks()
             addHierarchyListener { if (it.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L) tellSeen() }
         }
     }
@@ -86,8 +105,16 @@ class BoardPanel(private val project: Project, private val leave: () -> Unit) : 
     override fun processKeyBinding(ks: KeyStroke, e: KeyEvent, condition: Int, pressed: Boolean): Boolean =
         (ks.keyCode == KeyEvent.VK_ESCAPE && ks.modifiers == 0) || super.processKeyBinding(ks, e, condition, pressed)
 
+    /** Opens the task the page calls [name]. */
+    fun choose(name: String) {
+        board.open = tasks.keyOf(name)
+        tell("chosen") { addProperty("key", name) }
+    }
+
     private fun first() = JsonObject().apply {
         add("look", look)
+        told = tasks.picture()
+        add("state", told)
         add("drafts", JsonObject().apply { board.drafts.forEach { (field, text) -> addProperty(field, text) } })
         addProperty("open", board.open)
         add("buttons", GSON.toJsonTree(board.buttons))
@@ -97,6 +124,8 @@ class BoardPanel(private val project: Project, private val leave: () -> Unit) : 
         val message = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull()
         if (message == null || message["version"]?.asInt != BoardPage.VERSION) return LOG.warn("The page of the board sent something unknown")
         fun word(name: String) = message[name]?.takeIf { it.isJsonPrimitive }?.asString
+        // What has a number wants an answer.
+        message["id"]?.let { id -> return tasks.ask(message) { refusal -> if (!gone) answer(id, refusal) } }
         when (word("do")) {
             "ready" -> {
                 ready = true
@@ -104,21 +133,30 @@ class BoardPanel(private val project: Project, private val leave: () -> Unit) : 
                 (layout as BorderLayout).getLayoutComponent(BorderLayout.NORTH)?.let { remove(it); revalidate() }
                 // The look may have changed while the page was loading.
                 tell("look") { add("look", look) }
+                tellTasks()
                 tellSeen()
                 tellSkills()
                 if (focusWhenReady) tell("focus")
                 focusWhenReady = false
             }
-            "leave" -> leave()
+            "leave" -> {
+                leftAt = System.currentTimeMillis()
+                leave()
+            }
             "skills" -> tellSkills()
             // Nothing but a web address: the text it stands in comes from an agent.
             "browse" -> word("url")?.takeIf { WEB.matches(it) }?.let { BrowserUtil.browse(it) }
             "still" -> board.still = message["on"]?.asBoolean != false
             "buttons" -> board.buttons = message["buttons"]?.asJsonArray?.map { GSON.fromJson(it, OwnButton::class.java) } ?: return
-            "open" -> board.open = word("key")
-            "draft" -> board.saveDraft(word("name") ?: return, word("text").orEmpty())
-            // The tasks are still invented and have no panes of their own.
-            "show" -> if (message["focus"]?.asBoolean == true) leave()
+            "open" -> board.open = word("key")?.let(tasks::keyOf)
+            "draft" -> {
+                // The name of the field, and of the task it belongs to.
+                val (field, task) = (word("name") ?: return).split(' ', limit = 2).let { it[0] to it.getOrNull(1)?.split(' ', limit = 2) }
+                val key = task?.let { listOf(tasks.keyOf(it[0])) + it.drop(1) }.orEmpty()
+                board.saveDraft((listOf(field) + key).joinToString(" "), word("text").orEmpty())
+            }
+            "point" -> publisher.sessionPointedAt(word("key")?.let(tasks::sessionOf))
+            "show" -> tasks.sessionOf(word("key") ?: return)?.let { showPane(it, message["focus"]?.asBoolean == true) }
         }
     }
 
@@ -126,7 +164,37 @@ class BoardPanel(private val project: Project, private val leave: () -> Unit) : 
         if (ready) browser?.run(BoardPage.tell(JsonObject().apply { addProperty("is", what); more() }))
     }
 
-    private fun tellSeen() = tell("seen") { addProperty("seen", isShowing) }
+    private fun answer(id: JsonElement, refusal: String?) = tell("answer") {
+        add("id", id)
+        add("answer", JsonObject().apply {
+            addProperty("ok", refusal == null)
+            refusal?.let { addProperty("error", it) }
+        })
+    }
+
+    private fun tellSeen() {
+        // While nobody sees the board, questions have to be asked where they can be answered.
+        manager.questionsAnsweredOnBoard = ready && isShowing
+        if (isShowing) tasks.refresh() else publisher.sessionPointedAt(null)
+        tell("seen") { addProperty("seen", isShowing) }
+    }
+
+    private fun followTasks() {
+        project.messageBus.connect(this).subscribe(ClaudeGridListener.TOPIC, object : ClaudeGridListener {
+            override fun tasksChanged() = tellTasks()
+            override fun paneEntered(session: ClaudeSession) {
+                if (System.currentTimeMillis() - leftAt > LEAVE_TIME) tasks.taskOf(session)?.let(::choose)
+            }
+        })
+        tasks.refresh()
+    }
+
+    private fun tellTasks() {
+        val now = tasks.picture()
+        if (!ready || now == null || now == told) return
+        told = now
+        tell("state") { add("state", now) }
+    }
 
     private fun tellSkills() {
         val start = Path.of(project.basePath ?: return)
@@ -163,6 +231,8 @@ class BoardPanel(private val project: Project, private val leave: () -> Unit) : 
     override fun dispose() {
         gone = true
         loading.stop()
+        manager.questionsAnsweredOnBoard = false
+        publisher.sessionPointedAt(null)
     }
 
     private companion object {
@@ -172,5 +242,8 @@ class BoardPanel(private val project: Project, private val leave: () -> Unit) : 
 
         /** In milliseconds. */
         const val LOADING_DELAY = 300
+
+        /** How long it takes at most until the pane has the focus, in milliseconds. */
+        const val LEAVE_TIME = 500L
     }
 }

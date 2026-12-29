@@ -1,6 +1,6 @@
-import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent } from 'react';
-import type { Answer, Ask, OwnButton, Skill, Task, TaskState, Tell } from './bridge';
-import { COMMAND } from './Field';
+import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
+import type { Answer, Ask, OwnButton, Place, Skill, Task, TaskAsk, TaskState, Tell } from './bridge';
+import { COMMAND, Field } from './Field';
 import { tip } from './Tips';
 
 /** How a task is shown: like its state, or on its way out because it was accepted. */
@@ -9,7 +9,7 @@ export type Shown = TaskState | 'leaving';
 export type Mode = 'reply' | 'edit' | 'sure' | `own:${string}` | `set:${string}`;
 
 export interface BoardTools {
-  places: string[];
+  places: Place[];
   /** How many tasks a category has. */
   counts: Record<string, number>;
   auto: boolean;
@@ -20,7 +20,7 @@ export interface BoardTools {
   mode: Mode | null;
   setMode(mode: Mode | null): void;
   /** Changes a task. It is shown `as` that at once; if the plugin refuses, it goes back and says why. */
-  act(ask: Ask & { key: string }, as?: Shown): Promise<boolean>;
+  act(ask: TaskAsk, as?: Shown): Promise<boolean>;
   /** What Enter does with it. */
   step(task: Task, state: Shown): void;
   toggle(key: string): void;
@@ -123,6 +123,8 @@ export function Button({ main, bad, ...props }: ButtonHTMLAttributes<HTMLButtonE
   return <button type="button" {...props} className={`do ${main ? 'main' : ''} ${bad ? 'bad' : ''} ${props.className ?? ''}`} />;
 }
 
+export const Buttons = ({ children }: { children: ReactNode }) => <div className="buttons">{children}</div>;
+
 /** For what cannot be taken back: the first click asks, and looking elsewhere means no. */
 export function SureButton({ question, onClick, children }: { question: string; onClick: () => void; children: string }) {
   const { mode, setMode } = useBoard();
@@ -134,7 +136,11 @@ export function SureButton({ question, onClick, children }: { question: string; 
   );
 }
 
-/** The category of a task: a small button with a list, where categories are made and removed as well. */
+/** Says what agents are told about a category, if there is something. */
+export const PlaceName = ({ place, name }: { place: Place | undefined; name: string }) =>
+  place?.note ? <span className="noted" {...tip(`Agents know about ${name}`, place.note)}>{name}</span> : name;
+
+/** The category of a task: a small button with a list, where categories are made, explained and removed as well. */
 export function Places({ chosen, choose }: { chosen: string; choose: (place: string) => void }) {
   const { places, counts, ask } = useBoard();
   const id = useId();
@@ -144,6 +150,8 @@ export function Places({ chosen, choose }: { chosen: string; choose: (place: str
   const [adding, setAdding] = useState(false);
   /** The one that is removed with the next click. */
   const [asked, setAsked] = useState<string | null>(null);
+  /** The one whose note is written. */
+  const [noted, setNoted] = useState<string | null>(null);
   const [trouble, setTrouble] = useState('');
 
   const entries = () => [...(menu.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])];
@@ -155,6 +163,11 @@ export function Places({ chosen, choose }: { chosen: string; choose: (place: str
     choose(place);
     close();
   };
+  const backToList = () => {
+    const at = places.findIndex(({ name }) => name === noted);
+    setNoted(null);
+    requestAnimationFrame(() => entries()[Math.max(0, at)]?.focus());
+  };
   const add = async (text: string) => {
     const name = text.split(/\s+/).filter(Boolean).join(' ');
     if (!name) return;
@@ -163,16 +176,21 @@ export function Places({ chosen, choose }: { chosen: string; choose: (place: str
     else setTrouble(answer.error);
   };
   /** The first time it only asks, and looking elsewhere means no. */
-  const remove = async (place: string) => {
+  const remove = async ({ name, seen }: Place) => {
     setTrouble('');
-    setAsked(asked === place ? null : place);
-    if (asked !== place) return;
-    const at = places.indexOf(place);
-    const answer = await ask({ do: 'removePlace', name: place });
+    setAsked(asked === name ? null : name);
+    if (asked !== name) return;
+    const at = places.findIndex((place) => place.name === name);
+    const answer = await ask({ do: 'removePlace', name, seen });
     if (answer.ok) entries()[Math.max(0, at - 1)]?.focus();
     else setTrouble(answer.error);
   };
   const keys = (event: KeyboardEvent<HTMLElement>) => {
+    if (noted !== null) {
+      event.stopPropagation();
+      if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); backToList(); }
+      return;
+    }
     const all = entries();
     const at = all.indexOf(document.activeElement as HTMLElement);
     const place = places[at];
@@ -180,7 +198,8 @@ export function Places({ chosen, choose }: { chosen: string; choose: (place: str
     if (to !== undefined) all[(to + all.length) % all.length]?.focus();
     else if (event.key === 'Escape') { if (asked) setAsked(null); else close(); }
     else if (event.key === 'Delete' && place) void remove(place);
-    else if ((event.key === 'Enter' || event.key === ' ') && place) { if (asked === place) void remove(place); else pick(place); }
+    else if (event.key === 'ArrowRight' && place) setNoted(place.name);
+    else if ((event.key === 'Enter' || event.key === ' ') && place) { if (asked === place.name) void remove(place); else pick(place.name); }
     else return event.stopPropagation();
     event.preventDefault();
     event.stopPropagation();
@@ -201,27 +220,39 @@ export function Places({ chosen, choose }: { chosen: string; choose: (place: str
           setOpen(opens);
           setAdding(false);
           setAsked(null);
+          setNoted(null);
           setTrouble('');
-          if (opens) entries()[Math.max(0, places.indexOf(chosen))]?.focus();
+          if (opens) entries()[Math.max(0, places.findIndex(({ name }) => name === chosen))]?.focus();
         }}
       >
-        <ul role="listbox" aria-label="Category">
-          {places.map((place) => (
-            <li
-              key={place} role="option" data-entry tabIndex={-1} aria-selected={place === chosen} aria-keyshortcuts="Delete" className={asked === place ? 'asked' : ''}
-              onClick={(event) => { if (asked !== place) pick(place); else if (event.detail < 2) void remove(place); }} onBlur={() => setAsked(null)}
-            >
-              <span>{asked === place ? removal(place, counts[place] ?? 0) : place}</span>
-              {asked !== place && (
-                <svg
-                  className="cross" viewBox="0 0 12 12" aria-hidden="true" {...tip(`Remove ${place}`, 'Its ideas and approved tasks go with it. You are asked first.')}
-                  onClick={(event) => { event.stopPropagation(); event.currentTarget.closest('li')?.focus(); void remove(place); }}
-                ><path d="M3 3l6 6M9 3l-6 6" /></svg>
-              )}
-            </li>
-          ))}
-        </ul>
-        {adding ? (
+        {noted !== null && <PlaceNote key={noted} place={places.find(({ name }) => name === noted)} name={noted} close={backToList} />}
+        {noted === null && <ul role="listbox" aria-label="Category">
+          {places.map((place) => {
+            const { name, note } = place;
+            return (
+              <li
+                key={name} role="option" data-entry tabIndex={-1} aria-selected={name === chosen} aria-keyshortcuts="ArrowRight Delete" className={asked === name ? 'asked' : ''}
+                onClick={(event) => { if (asked !== name) pick(name); else if (event.detail < 2) void remove(place); }} onBlur={() => setAsked(null)}
+              >
+                <span>{asked === name ? removal(name, counts[name] ?? 0) : name}</span>
+                {asked !== name && (
+                  <>
+                    <svg
+                      className={note ? 'small has' : 'small'} viewBox="0 0 12 12" aria-hidden="true"
+                      {...tip(`Agents know about ${name}`, note || 'Nothing yet. Click to write down what every agent should know that works on a task of this category.')}
+                      onClick={(event) => { event.stopPropagation(); setNoted(name); }}
+                    ><path d="M2 3h8M2 6h8M2 9h4.5" /></svg>
+                    <svg
+                      className="small" viewBox="0 0 12 12" aria-hidden="true" {...tip(`Remove ${name}`, 'Its ideas and approved tasks go with it. You are asked first.')}
+                      onClick={(event) => { event.stopPropagation(); event.currentTarget.closest('li')?.focus(); void remove(place); }}
+                    ><path d="M3 3l6 6M9 3l-6 6" /></svg>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>}
+        {noted !== null ? null : adding ? (
           <input
             autoFocus maxLength={40} spellCheck={false} aria-label="Name of the new category" placeholder="Name, Enter adds it"
             onChange={() => setTrouble('')}
@@ -238,6 +269,37 @@ export function Places({ chosen, choose }: { chosen: string; choose: (place: str
         {trouble && <p className="trouble" role="alert">{trouble}</p>}
       </div>
     </>
+  );
+}
+
+/** What agents are told with every task of a category. */
+function PlaceNote({ place, name, close }: { place: Place | undefined; name: string; close: () => void }) {
+  const { ask, writeDraft } = useBoard();
+  const draft = `note ${name}`;
+  const [text, setText] = useDraft(draft, place?.note);
+  const [trouble, setTrouble] = useState('');
+  const done = () => {
+    writeDraft(draft, '');
+    close();
+  };
+  const save = async () => {
+    const answer = await ask({ do: 'notePlace', name, note: text.trim() });
+    if (answer.ok) done();
+    else setTrouble(answer.error);
+  };
+  return (
+    <div className="form note">
+      <label>
+        What agents should know about {name}
+        <Field autoFocus placeholder="Where its files are, what to look out for" value={text} onChange={(event) => setText(event.target.value)} send={save} />
+      </label>
+      <p className="quiet">Every agent gets it that works on a task of this category. It is kept in the task list.</p>
+      {trouble && <p className="trouble" role="alert">{trouble}</p>}
+      <Buttons>
+        <Button main onClick={save}>Save</Button>
+        <Button onClick={done}>Cancel</Button>
+      </Buttons>
+    </div>
   );
 }
 

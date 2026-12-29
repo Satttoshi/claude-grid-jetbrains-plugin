@@ -8,11 +8,14 @@ import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.google.gson.JsonObject
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.UIUtil
+import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.FakeTerminal
@@ -21,7 +24,9 @@ import dev.claudegrid.ui.GridPanel
 import dev.claudegrid.ui.GridView
 import dev.claudegrid.ui.ViewSwitchAction
 import dev.claudegrid.ui.GridWithBoard
+import dev.claudegrid.ui.SessionPane
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.JRadioButton
 
@@ -30,6 +35,7 @@ class BoardTest : BasePlatformTestCase() {
     private lateinit var manager: ClaudeSessionManager
     private lateinit var board: BoardManager
     private lateinit var browsers: FakeBrowsers
+    private lateinit var root: Path
 
     private val grid get() = UIUtil.findComponentOfType(host, GridPanel::class.java)!!
     private fun part(view: GridView) = UIUtil.findComponentsOfType(host.switch, JRadioButton::class.java)[view.ordinal]
@@ -40,17 +46,30 @@ class BoardTest : BasePlatformTestCase() {
         manager = ClaudeSessionManager.getInstance(project)
         manager.terminalFactory = { _, workDir, name, env -> FakeTerminal(workDir, name, env) }
         board = BoardManager.getInstance(project)
+        root = Files.createTempDirectory("claude-grid-board")
+        BoardTasks.getInstance(project).root = root
         use(FakeBrowsers())
     }
 
     override fun tearDown() {
+        // The platform empties the fields of a test.
+        val folder = root
         try {
-            ClaudeGridState.getInstance(project).state.apply { board = false; boardShown = true; boardOpen = null; boardDrafts = mutableMapOf(); boardWidth = 400; boardAlone = false; boardButtons = mutableListOf() }
+            ClaudeGridState.getInstance(project).state.apply { board = false; boardShown = true; boardOpen = null; boardDrafts = mutableMapOf(); boardWidth = 400; boardAlone = false; boardButtons = mutableListOf(); boardTasks = mutableListOf() }
+            settle()
             manager.sessions.toList().forEach { ConversationTracker.forget(it.id); manager.close(it) }
             manager.clearClosed()
         } finally {
             super.tearDown()
+            folder.toFile().deleteRecursively()
         }
+    }
+
+    /** Whatever the board was asked for is done after this. */
+    private fun settle() {
+        var done = false
+        BoardTasks.getInstance(project).ask(JsonObject().apply { addProperty("do", "nothing") }) { done = true }
+        PlatformTestUtil.waitWithEventsDispatching("the board does not answer", { done }, 20)
     }
 
     private fun updated(action: AnAction) =
@@ -207,8 +226,8 @@ class BoardTest : BasePlatformTestCase() {
         board.enabled = true
         size(1200)
         val page = browsers.made.single()
-        page.say("""{"version":1,"do":"draft","name":"idea","text":"Show the moon"}""")
-        page.say("""{"version":1,"do":"open","key":"t31"}""")
+        page.say("""{"version":2,"do":"draft","name":"idea","text":"Show the moon"}""")
+        page.say("""{"version":2,"do":"open","key":"t31"}""")
         assertEquals(mapOf("idea" to "Show the moon"), board.drafts)
         assertEquals("t31", board.open)
 
@@ -216,7 +235,7 @@ class BoardTest : BasePlatformTestCase() {
         board.enabled = true
         assertTrue(browsers.made.last().page.contains(""""drafts":{"idea":"Show the moon"},"open":"t31""""))
 
-        browsers.made.last().say("""{"version":1,"do":"draft","name":"idea","text":""}""")
+        browsers.made.last().say("""{"version":2,"do":"draft","name":"idea","text":""}""")
         assertEmpty(board.drafts.entries)
     }
 
@@ -254,7 +273,7 @@ class BoardTest : BasePlatformTestCase() {
         board.enabled = true
         size(1200)
         for (url in listOf("https://example.org/pull/12", "file:///C:/Windows/notepad.exe", "javascript:alert(1)", "https://example.org/a b", "notepad")) {
-            browsers.made.single().say("""{"version":1,"do":"browse","url":"$url"}""")
+            browsers.made.single().say("""{"version":2,"do":"browse","url":"$url"}""")
         }
         assertEquals(listOf("https://example.org/pull/12"), opened)
     }
@@ -262,7 +281,7 @@ class BoardTest : BasePlatformTestCase() {
     fun `test the user's own buttons are kept`() {
         board.enabled = true
         size(1200)
-        browsers.made.single().say("""{"version":1,"do":"buttons","buttons":[{"id":"b1","name":"Submit","prompt":"/submit"}]}""")
+        browsers.made.single().say("""{"version":2,"do":"buttons","buttons":[{"id":"b1","name":"Submit","prompt":"/submit"}]}""")
         assertEquals(listOf(OwnButton("b1", "Submit", "/submit")), board.buttons)
 
         board.enabled = false
@@ -274,16 +293,90 @@ class BoardTest : BasePlatformTestCase() {
         board.enabled = true
         size(1200)
         val page = browsers.made.single()
+        Files.createDirectories(root.resolve(".claude-grid"))
+        Files.writeString(root.resolve(".claude-grid/TASKS.md"), "## Garden\n\n- [ ] Read after the page was made\n")
+        BoardTasks.getInstance(project).refresh()
+        settle()
         assertEmpty(page.told)
-        page.say("""{"version":1,"do":"ready"}""")
-        assertEquals(listOf("look", "seen"), page.told.map { it["is"].asString })
+        page.say("""{"version":2,"do":"ready"}""")
+        assertEquals(listOf("look", "state", "seen"), page.told.map { it["is"].asString })
+        settle()
+        assertEquals("what has not changed is not told again", 1, page.told.count { it["is"].asString == "state" })
+    }
+
+    /** The page as the user has it in front of them, with one task in the list. */
+    private fun pageWith(list: String): FakeBrowser {
+        Files.createDirectories(root.resolve(".claude-grid"))
+        Files.writeString(root.resolve(".claude-grid/TASKS.md"), list)
+        board.enabled = true
+        size(1200)
+        return browsers.made.single().also { it.say("""{"version":2,"do":"ready"}"""); settle() }
+    }
+
+    private fun FakeBrowser.last(what: String) = told.last { it["is"].asString == what }
+    private fun FakeBrowser.task() = last("state").getAsJsonObject("state").getAsJsonArray("tasks").single().asJsonObject
+
+    /** What the user does with the only task. */
+    private fun FakeBrowser.act(what: String): JsonObject {
+        say("""{"version":2,"id":7,"do":"$what","key":${task()["key"]},"seen":${task()["seen"]}}""")
+        settle()
+        return last("answer").also { assertEquals(7, it["id"].asInt) }.getAsJsonObject("answer")
+    }
+
+    fun `test the page gets the tasks of the project and changes them`() {
+        val page = pageWith("## Garden\n\n- [ ] Water the roses\n")
+        assertEquals("Water the roses" to "idea", page.task()["text"].asString to page.task()["state"].asString)
+        assertTrue(page.act("approve")["ok"].asBoolean)
+        assertEquals("ready", page.task()["state"].asString)
+        page.act("accept").let { assertEquals(false to "There is nothing to accept yet.", it["ok"].asBoolean to it["error"].asString) }
+        val before = page.told.map { it["is"].asString }
+        assertEquals("the page knows the change before it gets the answer", "answer", before.last())
+    }
+
+    fun `test a task and its pane know each other`() {
+        val own = manager.createSession()
+        val page = pageWith("## Garden\n\n- [ ] Water the roses\n")
+        page.act("approve")
+        page.act("start")
+        val agent = manager.sessions.single { it.isWorker }
+        val key = page.task()["key"].asString
+        val pane = UIUtil.findComponentsOfType(grid, SessionPane::class.java).single { it.session === agent }
+
+        page.say("""{"version":2,"do":"point","key":"$key"}""")
+        assertTrue(pane.pointedAt)
+        page.say("""{"version":2,"do":"point","key":null}""")
+        assertFalse(pane.pointedAt)
+
+        val publisher = project.messageBus.syncPublisher(ClaudeGridListener.TOPIC)
+        board.open = null
+        publisher.paneEntered(own)
+        assertNull("its pane has no task", board.open)
+        publisher.paneEntered(agent)
+        assertEquals(key, page.last("chosen")["key"].asString)
+        assertEquals("the name that is still known after a restart", "1", board.open)
+
+        manager.minimize(agent, focusNext = false)
+        manager.focusedId = own.id
+        page.say("""{"version":2,"do":"show","key":"$key","focus":false}""")
+        assertFalse("a click brings it out of the dock", agent.minimized)
+        assertEquals("and leaves the focus where it is", own.id, manager.focusedId)
+        page.say("""{"version":2,"do":"show","key":"$key","focus":true}""")
+        assertEquals(agent.id, manager.focusedId)
+    }
+
+    fun `test a task waits for the user until it is accepted`() {
+        val page = pageWith("## Garden\n\n- [?] Water the roses <!-- 1 -->\n")
+        assertEquals("check", page.task()["state"].asString)
+        assertSize(1, BoardTasks.getInstance(project).waiting())
+        page.act("accept")
+        assertEmpty(BoardTasks.getInstance(project).waiting())
     }
 
     fun `test messages of another version or that are none are ignored`() {
         board.enabled = true
         size(1200)
         val page = browsers.made.single()
-        page.say("""{"version":2,"do":"open","key":"t31"}""")
+        page.say("""{"version":1,"do":"open","key":"t31"}""")
         page.say("nonsense")
         assertNull(board.open)
     }

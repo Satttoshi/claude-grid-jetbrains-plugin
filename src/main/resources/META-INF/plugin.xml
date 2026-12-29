@@ -33,8 +33,10 @@
                     factoryClass="dev.claudegrid.ui.ClaudeGridToolWindowFactory"
                     doNotActivateOnStart="true"/>
         <notificationGroup id="Claude Grid" displayType="BALLOON"/>
+        <notificationGroup id="Claude Grid Board" displayType="BALLOON"/>
         <httpRequestHandler implementation="dev.claudegrid.api.GridHttpHandler"/>
         <postStartupActivity implementation="dev.claudegrid.api.RefreshExternalAccess"/>
+        <postStartupActivity implementation="dev.claudegrid.ui.ShowBoardSigns"/>
     </extensions>
 
     <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">

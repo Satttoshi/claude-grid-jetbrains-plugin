@@ -12,8 +12,11 @@ import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
 import dev.claudegrid.board.BoardManager
 import dev.claudegrid.board.BoardPanel
+import dev.claudegrid.board.BoardTasks
 import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSession
+import dev.claudegrid.session.ClaudeSessionManager
+import dev.claudegrid.session.SessionStatus
 import java.awt.Cursor
 import java.awt.Graphics
 import java.awt.event.MouseAdapter
@@ -31,8 +34,12 @@ import kotlin.math.roundToInt
  */
 class GridWithBoard(private val project: Project, private val grid: GridPanel) : JPanel(null), Disposable {
     private val board = BoardManager.getInstance(project)
+    private val manager = ClaudeSessionManager.getInstance(project)
     private val divider = Divider()
     private var panel: BoardPanel? = null
+
+    /** Came out of the dock because the user looked at its task. It goes back when they look at another one. */
+    private var peeked: ClaudeSession? = null
 
     /** Only counts while the window is narrow. */
     private var boardInFront = false
@@ -64,6 +71,9 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
             }
             override fun focusRequested(session: ClaudeSession) {
                 if (!gridVisible) focusPane()
+            }
+            override fun paneEntered(session: ClaudeSession) {
+                if (peeked === session) peeked = null
             }
         })
         arrange()
@@ -108,6 +118,35 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         if (focus || typing && !grid.isVisible) panel?.focusPage()
     }
 
+    /** Shows the board with the task that the page calls [name], and goes there. */
+    fun showTask(name: String) {
+        showBoard(focus = false)
+        panel?.choose(name)
+        panel?.focusPage()
+    }
+
+    /**
+     * Brings the pane of a task to the front. Without [focus] the user stays on the board, so one that hides the panes goes on
+     * doing that.
+     */
+    private fun showPane(session: ClaudeSession, focus: Boolean) {
+        if (focus) {
+            peeked = null
+            // Whoever goes there wants to see the question.
+            manager.giveQuestionBack(session)
+            return manager.restore(session)
+        }
+        if (!gridVisible) return
+        val before = peeked?.takeIf { it !== session }
+        if (before != null) {
+            peeked = null
+            if (before.status.settled && before.status != SessionStatus.NEEDS_INPUT) manager.minimize(before, focusNext = false)
+        }
+        val hidden = session.minimized
+        manager.bringOut(session)
+        if (hidden && !session.minimized) peeked = session
+    }
+
     /** Back to the pane that had the focus last. If there is no pane: to the editor, or else to the empty grid. */
     private fun focusPane() {
         val target = grid.preferredFocusTarget()
@@ -133,7 +172,7 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
 
         val showBoard = board.enabled && board.shown && (!narrow || boardInFront)
         if (showBoard && panel == null) {
-            panel = BoardPanel(project, ::focusPane).also {
+            panel = BoardPanel(project, ::focusPane, ::showPane).also {
                 Disposer.register(this, it)
                 add(it)
             }
@@ -141,7 +180,12 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         panel?.isVisible = showBoard
         grid.isVisible = !(showBoard && (narrow || board.alone))
         divider.isVisible = showBoard && gridVisible
-        if (!board.enabled) dropBoard()
+        if (board.enabled) {
+            BoardTasks.getInstance(project)
+            BoardSigns.getInstance(project)
+        } else {
+            dropBoard()
+        }
         ToolWindowManager.getInstance(project).getToolWindow(ClaudeGridToolWindowFactory.ID)?.let { ClaudeGridToolWindowFactory.keepTitleBar(it, board.enabled) }
         switch.tell(view, roomForBoth = !narrow)
         switch.compact = width < JBUI.scale(MIN_NAMES)

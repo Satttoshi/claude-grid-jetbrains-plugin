@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 1;
+export const VERSION = 2;
 
 /** `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. */
 export type TaskState = 'idea' | 'ready' | 'working' | 'ask' | 'check' | 'stuck';
@@ -13,7 +13,10 @@ export interface Question {
 }
 
 export interface Task {
+  /** Stays the same as long as the task is there. */
   key: string;
+  /** Stands for the text, so that nothing is decided about one that was not on the page. */
+  seen: string;
   number: number | null;
   /** The category. */
   place: string;
@@ -23,20 +26,36 @@ export interface Task {
   /** What the agent has reported, or why it cannot go on. */
   said?: string;
   questions?: Question[];
-  /** What it wants to be allowed to do. That is decided in its pane. */
+  /** The questions can be answered here. Otherwise they are asked in its pane. */
+  answerable?: boolean;
+  /** What it wants to be allowed to do, in one sentence. That is decided in its pane. */
   permission?: string;
+  /** Why it has to be approved again. */
+  hint?: string;
   /** When the agent has started, in milliseconds. */
   since?: number;
   /** It has a pane, open or in the dock. */
   pane?: boolean;
 }
 
+/** A category. */
+export interface Place {
+  name: string;
+  /** What agents are told with every task of this category. */
+  note: string;
+  /** Stands for what is in it. */
+  seen: string;
+}
+
 export interface BoardState {
   tasks: Task[];
-  places: string[];
+  places: Place[];
   agents: { active: number; limit: number };
-  auto: boolean;
+  /** Missing as long as the plugin cannot start tasks by itself. */
+  auto?: boolean;
   done: number;
+  /** Why the list or the settings of the project cannot be used. */
+  problem?: string;
 }
 
 export const COLOURS = ['ground', 'panel', 'line', 'text', 'quiet', 'accent', 'on-accent', 'link', 'good', 'bad', 'hover'] as const;
@@ -75,24 +94,30 @@ export interface Skill {
 /** What the page needs before it draws anything, so that its first picture is the right one. */
 export interface First {
   look: Look;
-  state: BoardState;
+  /** Null if the list was not read yet. */
+  state: BoardState | null;
   /** Texts somebody was typing, by the name of their field. */
   drafts: Record<string, string>;
   open: string | null;
   buttons: OwnButton[];
 }
 
-/** Changes something; the plugin may refuse. */
-export type Ask =
-  | { do: 'add'; text: string; place: string; approve: boolean }
+/** Changes one task. */
+export type TaskAsk =
   | { do: 'edit'; key: string; text: string; place: string }
   | { do: 'approve' | 'unapprove' | 'remove' | 'start' | 'accept' | 'back'; key: string }
   | { do: 'reply'; key: string; message: string }
-  | { do: 'answer'; key: string; answers: Record<string, string> }
+  | { do: 'answer'; key: string; answers: Record<string, string> };
+
+/** Changes something; the plugin may refuse. `seen` is what was on the page. */
+export type Ask =
+  | (TaskAsk & { seen: string })
+  | { do: 'add'; text: string; place: string; approve: boolean }
   | { do: 'auto'; on: boolean }
   /** Removing a category removes its tasks as well. */
-  | { do: 'removePlace'; name: string }
-  | { do: 'addPlace'; name: string };
+  | { do: 'removePlace'; name: string; seen: string }
+  | { do: 'addPlace'; name: string }
+  | { do: 'notePlace'; name: string; note: string };
 
 /** Needs no answer. */
 export type Tell =
@@ -139,7 +164,7 @@ export interface Bridge {
 /** What the plugin puts into the page in place of the comment in index.html. */
 export interface Plugin {
   version: number;
-  first: Omit<First, 'state'>;
+  first: First;
   send(message: string): void;
   hear?(message: FromPlugin): void;
 }

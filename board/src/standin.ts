@@ -1,5 +1,5 @@
 // Stands in for the plugin: invented tasks, and agents that only pretend. For looking at the page in a normal browser.
-import type { Answer, Ask, BoardState, Bridge, First, FromPlugin, Look, Question, Skill, Task, Tell } from './bridge';
+import type { Answer, Ask, BoardState, Bridge, FromPlugin, Look, Question, Skill, Task } from './bridge';
 
 const DARK: Look = {
   dark: true, still: false, size: 13, font: 'Inter', mono: 'JetBrains Mono',
@@ -29,10 +29,10 @@ const SKILLS: Skill[] = [
 /** What happens to a task while an agent has it: after so many steps it asks, or it is done. */
 interface Script { steps: number; questions?: Question[]; said: string }
 
-const tasks = (): Task[] => [
+const tasks = (): Omit<Task, 'seen'>[] => [
   { key: 't31', number: 31, place: 'App', state: 'check', pane: true, text: 'Show the wind as an arrow that turns',
     said: 'The arrow points where the wind goes and turns the short way round. The number stays below it.\n\nTo see it: open the app and pull down to load again. `npm run demo` changes the wind every two seconds.\n\nIt is in [pull request 12](https://example.org/weather/pull/12), and the page is at http://localhost:4173/wind.' },
-  { key: 't34', number: 34, place: 'App', state: 'ask', pane: true, since: minutes(6), text: 'Warn before frost\nA short message on the phone, not a sound.',
+  { key: 't34', number: 34, place: 'App', state: 'ask', answerable: true, pane: true, since: minutes(6), text: 'Warn before frost\nA short message on the phone, not a sound.',
     questions: [{ question: 'When should the warning come?', options: [
       { label: 'The evening before', description: 'At 18:00, if the night is forecast below 0 °C' },
       { label: 'When it gets cold', description: 'As soon as a sensor measures less than 3 °C' }] }] },
@@ -45,15 +45,28 @@ const tasks = (): Task[] => [
   { key: 't39', number: null, place: 'Docs', state: 'idea', text: 'Explain how to hang up a sensor\nWith a drawing: **north side**, two metres high, never above a <b>dark</b> roof.' },
 ];
 
+/** What is seldom there. */
+const rare = (): Omit<Task, 'seen'>[] => [
+  { key: 't32', number: 32, place: 'Website', state: 'ask', pane: true, since: minutes(1), text: 'Put the forecast on the website', permission: 'It wants to run `npm publish --dry-run`' },
+  { key: 't33', number: 33, place: 'Sensors', state: 'ask', pane: true, since: minutes(12), text: 'Count how often the wind turns',
+    questions: [{ question: 'Is a gust of one second a turn?', options: [{ label: 'Yes' }, { label: 'No' }] }] },
+  { key: 't41', number: 41, place: 'Docs', state: 'idea', text: 'Draw the wiring of the rain gauge', hint: 'It is approved in the list, but not by you on this computer.' },
+];
+
 const scripts: Record<string, Script> = {
   t35: { steps: 3, said: 'The week is one line now, and today is drawn thicker.\n\nTo see it: open the app and swipe to “Week”.' },
 };
 
-/** The IDE has only the look and the focus for the page yet; the tasks are invented there, too. */
-export function standIn(outer?: { first: Omit<First, 'state'>; tell: (tell: Tell) => void; listen: Bridge['listen'] }): Bridge {
+export function standIn(): Bridge {
   const wanted = new URLSearchParams(location.search);
   const state: BoardState = {
-    tasks: wanted.has('empty') ? [] : tasks(), places: ['App', 'Sensors', 'Website', 'Docs'], agents: { active: 0, limit: 3 }, auto: false, done: 12,
+    tasks: wanted.has('empty') ? [] : [...tasks(), ...(wanted.has('rare') ? rare() : [])].map((task) => ({ ...task, seen: '' })),
+    places: [
+      { name: 'App', note: 'The app is in `app/`. Try every change with “npm run demo” and look at it in both themes.', seen: '' },
+      ...['Sensors', 'Website', 'Docs'].map((name) => ({ name, note: '', seen: '' })),
+    ],
+    agents: { active: 0, limit: 3 }, done: wanted.has('empty') ? 0 : 12,
+    ...(wanted.has('auto') && { auto: false }), ...(wanted.has('rare') && { problem: '.claude-grid/board.json cannot be used: elsewhere.md is not in the project.' }),
   };
   const ears = new Set<(message: FromPlugin) => void>();
   const steps = new Map<string, number>();
@@ -72,21 +85,26 @@ export function standIn(outer?: { first: Omit<First, 'state'>; tell: (tell: Tell
     if (ask.do === 'auto') { state.auto = ask.on; return null; }
     if (ask.do === 'add') {
       const first = state.tasks.findIndex((task) => task.state === 'idea');
-      const task: Task = { key: `t${next}`, number: ask.approve ? next : null, place: ask.place, state: ask.approve ? 'ready' : 'idea', text: ask.text };
+      const task: Task = { seen: '', key: `t${next}`, number: ask.approve ? next : null, place: ask.place, state: ask.approve ? 'ready' : 'idea', text: ask.text };
       state.tasks.splice(first < 0 ? state.tasks.length : first, 0, task);
       next++;
       return null;
     }
     if (ask.do === 'addPlace') {
-      if (state.places.some((place) => place.toLowerCase() === ask.name.toLowerCase())) return `There is already a category called ${ask.name}.`;
-      state.places.push(ask.name);
+      const there = state.places.find(({ name }) => name.toLowerCase() === ask.name.toLowerCase());
+      if (there) return `There is already a category called ${there.name}.`;
+      state.places.push({ name: ask.name, note: '', seen: '' });
+      return null;
+    }
+    if (ask.do === 'notePlace') {
+      state.places = state.places.map((place) => (place.name === ask.name ? { ...place, note: ask.note } : place));
       return null;
     }
     if (ask.do === 'removePlace') {
       const inside = state.tasks.filter((task) => task.place === ask.name);
       if (inside.some((task) => task.state !== 'idea' && task.state !== 'ready')) return `An agent has worked on a task in ${ask.name}. Accept it or put it back first.`;
       if (state.places.length < 2) return 'One category has to stay.';
-      state.places = state.places.filter((place) => place !== ask.name);
+      state.places = state.places.filter((place) => place.name !== ask.name);
       state.tasks = state.tasks.filter((task) => !inside.includes(task));
       return null;
     }
@@ -118,7 +136,7 @@ export function standIn(outer?: { first: Omit<First, 'state'>; tell: (tell: Tell
       const step = (steps.get(task.key) ?? 0) + 1;
       steps.set(task.key, step);
       if (step === 2 && !answered.has(task.key)) {
-        Object.assign(task, { state: 'ask', questions: [{ question: 'Where should it show up first?', options: [{ label: 'On the phone' }, { label: 'On the website' }] }] });
+        Object.assign(task, { state: 'ask', answerable: true, questions: [{ question: 'Where should it show up first?', options: [{ label: 'On the phone' }, { label: 'On the website' }] }] });
         changed = true;
       } else if (step >= (scripts[task.key]?.steps ?? 4)) {
         Object.assign(task, { state: 'check', said: scripts[task.key]?.said ?? 'It is built and tried out.\n\nTo see it: open the app.' });
@@ -133,21 +151,19 @@ export function standIn(outer?: { first: Omit<First, 'state'>; tell: (tell: Tell
 
   const look = wanted.get('look') === 'light' ? LIGHT : DARK;
   return {
-    first: { look, drafts: {}, open: null, buttons: wanted.has('buttons') ? [{ id: 'b1', name: 'Submit', prompt: '/submit' }] : [], ...outer?.first, state: picture() },
+    first: { look, drafts: {}, open: null, buttons: wanted.has('buttons') ? [{ id: 'b1', name: 'Submit', prompt: '/submit' }] : [], state: picture() },
     ask: (ask) => new Promise<Answer>((resolve) => setTimeout(() => {
       const error = change(ask);
       if (!error) publish();
       resolve(error ? { ok: false, error } : { ok: true });
     }, 180)),
     tell: (tell) => {
-      if (outer) return outer.tell(tell);
       console.debug('to the plugin', tell);
       if (tell.do === 'ready') ears.forEach((hear) => hear({ is: 'skills', skills: SKILLS }));
     },
     listen: (hear) => {
       ears.add(hear);
-      const stop = outer?.listen(hear);
-      return () => { ears.delete(hear); stop?.(); };
+      return () => { ears.delete(hear); };
     },
   };
 }

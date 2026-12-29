@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { OwnButton, Question, Task } from './bridge';
 import { Field } from './Field';
-import { Button, Glyph, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
+import { Button, Buttons, Glyph, PlaceName, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
 import { tip } from './Tips';
 
 const NAMES: Record<Shown, string> = {
@@ -24,7 +24,8 @@ export function Row({ task, state, open, trouble, point }: {
   const { auto, step, toggle } = useBoard();
   const title = titleOf(task.text);
   // An open question has its answers right below, so there is no step to take first.
-  const name = state === 'ask' && task.permission ? 'Show' : open && (state === 'ask' || state === 'stuck') ? undefined : STEPS[state];
+  const inPane = state === 'ask' && !task.answerable;
+  const name = open && (state === 'ask' || state === 'stuck') ? undefined : inPane ? 'Show' : STEPS[state];
   return (
     <article
       className={`row ${state}`} data-glide={task.key} data-state={state} data-open={open ? '' : undefined}
@@ -33,7 +34,7 @@ export function Row({ task, state, open, trouble, point }: {
       <div className="head">
         <Glyph state={state} name={NAMES[state]} means={
           state === 'ready' && auto ? 'It starts by itself as soon as an agent is free.'
-            : state === 'ask' && task.permission ? 'The agent asks to be allowed something. You decide that in its pane.' : MEANS[state]
+            : inPane ? `The agent ${task.permission ? 'asks to be allowed something' : 'has a question'}. You ${task.permission ? 'decide that' : 'answer it'} in its pane.` : MEANS[state]
         } />
         <button type="button" className="title" aria-expanded={open} onClick={() => toggle(task.key)}>
           <span className="unseen">{NAMES[state]}: </span><Rich text={title} links={false} />
@@ -53,7 +54,7 @@ export function Row({ task, state, open, trouble, point }: {
 }
 
 function Body({ task, state }: { task: Task; state: Shown }) {
-  const { act, auto, buttons, mode, setMode, tell } = useBoard();
+  const { act, auto, buttons, mode, places, setMode, tell } = useBoard();
   const { key } = task;
   const more = restOf(task.text);
   const pressed = buttons.find(({ id }) => mode === `own:${id}`);
@@ -61,11 +62,11 @@ function Body({ task, state }: { task: Task; state: Shown }) {
   if (mode === 'edit' && (state === 'idea' || state === 'ready')) return <Editor task={task} />;
   return (
     <>
-      <p className="quiet">{[task.number && `#${task.number}`, task.place].filter(Boolean).join(' · ')}</p>
+      <p className="quiet">{task.number && `#${task.number} · `}<PlaceName place={places.find(({ name }) => name === task.place)} name={task.place} /></p>
       {more && <p className={task.said || task.questions ? 'quiet' : ''}><Rich text={more} /></p>}
       {state === 'idea' && (
         <>
-          <p className="quiet">No agent touches it before you approve it.</p>
+          <p className="quiet">{task.hint ?? 'No agent touches it before you approve it.'}</p>
           <Buttons>
             <Button onClick={() => setMode('edit')}>Edit</Button>
             <SureButton question="Delete it for good?" onClick={() => act({ do: 'remove', key })}>Delete</SureButton>
@@ -87,8 +88,14 @@ function Body({ task, state }: { task: Task; state: Shown }) {
           <SureButton question="Stop it? Its files stay as they are." onClick={() => act({ do: 'back', key }, 'ready')}>Stop</SureButton>
         </Buttons>
       )}
-      {state === 'ask' && (task.permission
-        ? <><p>It asks to be allowed: <Rich text={task.permission} /></p><Buttons>{show}</Buttons></>
+      {state === 'ask' && (!task.answerable
+        ? (
+          <>
+            {task.questions?.map(({ question }) => <p key={question}><Rich text={question} /></p>)}
+            {task.permission && <p><Rich text={task.permission} /></p>}
+            <Buttons><Button main onClick={() => tell({ do: 'show', key, focus: true })}>{task.permission ? 'Decide in its pane' : 'Answer in its pane'}</Button></Buttons>
+          </>
+        )
         : <Questions key={JSON.stringify(task.questions)} task={task} questions={task.questions ?? []}>{task.pane && (
           <Button className="bare" onClick={() => tell({ do: 'show', key, focus: true })}>Answer in the pane</Button>
         )}</Questions>)}
@@ -119,8 +126,6 @@ function Body({ task, state }: { task: Task; state: Shown }) {
     </>
   );
 }
-
-const Buttons = ({ children }: { children: ReactNode }) => <div className="buttons">{children}</div>;
 
 /** What a button of the user sends. A command such as `/submit` takes what follows on its own line. */
 const promptOf = ({ prompt }: OwnButton, more: string) => [prompt, more.trim()].filter(Boolean).join(/^\/\S+[^\n]*$/.test(prompt) ? ' ' : '\n\n');
@@ -206,7 +211,7 @@ function Editor({ task }: { task: Task }) {
   const name = `edit ${task.key}`;
   const [text, setText] = useDraft(name, task.text);
   const [wanted, setWanted] = useState(task.place);
-  const place = places.includes(wanted) ? wanted : task.place;
+  const place = places.some(({ name }) => name === wanted) ? wanted : task.place;
   const close = () => {
     writeDraft(name, '');
     setMode(null);

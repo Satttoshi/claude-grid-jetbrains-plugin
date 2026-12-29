@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { Ask, BoardState, Bridge, Look, OwnButton, Skill, Task } from './bridge';
+import type { BoardState, Bridge, Look, OwnButton, Skill, Task, TaskAsk } from './bridge';
 import { Glide, LEAVE_TIME } from './Glide';
 import { Field } from './Field';
 import { BoardContext, Places, titleOf, useBoard, useDraft, type BoardTools, type Mode, type Shown } from './parts';
@@ -24,6 +24,9 @@ interface Patch { task: Task; state: Shown; at: number }
 
 interface Entry { task: Task; state: Shown }
 
+/** Until the list was read. */
+const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0 }, done: 0 };
+
 function arrange(tasks: Task[], patches: Record<string, Patch>) {
   const entries: Entry[] = tasks.map((task) => ({ task, state: patches[task.key]?.state ?? task.state }));
   return GROUPS.map(({ name, states }) => {
@@ -43,7 +46,7 @@ const titleButton = (key: string) => document.querySelector<HTMLElement>(`[data-
 export function Board({ bridge }: { bridge: Bridge }) {
   const { first } = bridge;
   const [look, setLook] = useState(first.look);
-  const [state, setState] = useState(first.state);
+  const [state, setState] = useState(first.state ?? NOTHING);
   const [seen, setSeen] = useState(true);
   const [open, setOpen] = useState(first.open);
   const [modes, setModes] = useState<Record<string, Mode>>(() => startModes(first.drafts));
@@ -106,7 +109,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
   const lit = hovered ?? (where === 'list' ? open : null);
   useEffect(() => bridge.tell({ do: 'point', key: lit }), [bridge, lit]);
 
-  const act = useCallback(async (ask: Ask & { key: string }, as?: Shown) => {
+  const act = useCallback(async (ask: TaskAsk, as?: Shown) => {
     const { key } = ask;
     const group = now.current.groups.find(({ entries }) => entries.some(({ task }) => task.key === key));
     const at = group?.entries.findIndex(({ task }) => task.key === key) ?? 0;
@@ -114,7 +117,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
     setTroubles((all) => without(all, key));
     if (as && task) setPatches((all) => ({ ...all, [key]: { task, state: as, at } }));
     const leaves = sleep(as === 'leaving' ? LEAVE_TIME - 20 : 0);
-    const answer = await bridge.ask(ask);
+    const answer = await bridge.ask({ ...ask, seen: task?.seen ?? '' });
     if (answer.ok) {
       changed.current.delete(key);
       await leaves;
@@ -138,7 +141,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
       case 'idea': choose(key); setNews('Approved'); void act({ do: 'approve', key }, 'ready'); break;
       case 'ready': choose(key); setNews('Started'); void act({ do: 'start', key }, 'working'); break;
       case 'working': bridge.tell({ do: 'show', key, focus: true }); break;
-      case 'ask': if (task.permission) bridge.tell({ do: 'show', key, focus: true }); else inRow('[data-choice]'); break;
+      case 'ask': if (!task.answerable) bridge.tell({ do: 'show', key, focus: true }); else inRow('[data-choice]'); break;
       case 'stuck': inRow('textarea'); break;
       case 'check': {
         const all = now.current.rows;
@@ -172,7 +175,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
   useEffect(() => bridge.tell({ do: 'still', on: still }), [bridge, still]);
 
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, tell: bridge.tell, ask: bridge.ask, ...drafts }),
+    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto === true, skills, buttons, setButtons, mode, setMode, act, step, toggle, tell: bridge.tell, ask: bridge.ask, ...drafts }),
     [state.places, state.tasks, state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, bridge, drafts],
   );
 
@@ -214,6 +217,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
         onBlur={(event) => { if (!event.relatedTarget) setWhere(null); }}
       >
         <Bar state={state} setAuto={(on) => bridge.ask({ do: 'auto', on })} />
+        {state.problem && <p className="problem" role="alert">{state.problem}</p>}
         <Composer bridge={bridge} />
         <div className="list">
           <Glide still={still}>
@@ -224,13 +228,13 @@ export function Board({ bridge }: { bridge: Bridge }) {
               )),
             ])}
           </Glide>
-          {!groups.length && <p className="empty">{state.done ? 'All done. Write down what comes next.' : 'Write down what should be different. No agent touches it before you approve it.'}</p>}
+          {!groups.length && state !== NOTHING && !state.problem && <p className="empty">{state.done ? 'All done. Write down what comes next.' : 'Write down what should be different. No agent touches it before you approve it.'}</p>}
         </div>
         <footer>
           {where === 'idea' ? <><Key name="Enter" does="adds it" /><Key name={`${CTRL} Enter`} does="approves it, too" /></> : (
-            <>{rows.length > 0 && <Key name="↑ ↓" does="choose" />}{chosen && <Key name="Enter" does={ENTER[chosen.state] ?? ''} />}{where && <Key name="Esc" does="back" />}</>
+            <>{rows.length > 0 && <Key name="↑ ↓" does="choose" />}{chosen && <Key name="Enter" does={(chosen.state === 'ask' && !chosen.task.answerable ? ENTER.working : ENTER[chosen.state]) ?? ''} />}{where && <Key name="Esc" does="back" />}</>
           )}
-          <span className="done">{state.done} done</span>
+          {state !== NOTHING && <span className="done">{state.done} done</span>}
         </footer>
         <p className="unseen" aria-live="polite">{news}</p>
         <Tips on={groups} />
@@ -246,13 +250,19 @@ const Key = ({ name, does }: { name: string; does: string }) => <span className=
 
 function Bar({ state, setAuto }: { state: BoardState; setAuto: (on: boolean) => void }) {
   const { active, limit } = state.agents;
+  if (!limit) return <header className="bar" />;
   return (
     <header className="bar">
-      <label {...tip('Auto mode', 'Approved tasks start by themselves as soon as an agent is free.')}>
-        <input type="checkbox" role="switch" checked={state.auto} onChange={(event) => setAuto(event.target.checked)} />
-        Auto mode
-      </label>
-      <span className="agents" {...tip('Agents', 'Each dot is an agent that can work at the same time. A filled one is at work.')}>
+      {state.auto !== undefined && (
+        <label {...tip('Auto mode', 'Approved tasks start by themselves as soon as an agent is free.')}>
+          <input type="checkbox" role="switch" checked={state.auto} onChange={(event) => setAuto(event.target.checked)} />
+          Auto mode
+        </label>
+      )}
+      <span
+        className="agents"
+        {...tip('Agents', 'Each dot is an agent that can work at the same time. A filled one is at work. How many there are is set in the ⋮ menu above, under “Sessions Agents Can Run at Once”.')}
+      >
         <span aria-hidden="true">{Array.from({ length: limit }, (_, at) => <i key={at} className={at < active ? 'on' : ''} />)}</span>
         {active} of {limit} {limit === 1 ? 'agent' : 'agents'}
       </span>
@@ -265,7 +275,7 @@ function Composer({ bridge }: { bridge: Bridge }) {
   const [text, setText] = useDraft('idea');
   const [trouble, setTrouble] = useState('');
   const [wanted, setWanted] = useState('');
-  const place = places.includes(wanted) ? wanted : (places[0] ?? '');
+  const place = (places.find(({ name }) => name === wanted) ?? places[0])?.name ?? '';
   const field = useRef<HTMLDivElement>(null);
   const add = async (approve: boolean) => {
     const idea = text.trim();
@@ -286,7 +296,7 @@ function Composer({ bridge }: { bridge: Bridge }) {
     <div className="new" ref={field}>
       <div className="box">
         <Field aria-label="New idea" placeholder="New idea, Enter adds it" value={text} onChange={(event) => setText(event.target.value)} send={add} />
-        <Places chosen={place} choose={setWanted} />
+        {place && <Places chosen={place} choose={setWanted} />}
       </div>
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
     </div>
