@@ -52,7 +52,9 @@ Open the grid via Tools → Open Claude Grid or the "Claude Grid" tool window on
 
 ## Task board
 
-Switch on "Task Board" in the ⋮ menu of the tool window. The setting belongs to the project and is off by default. A large switch at the top then chooses what the tool window shows: **Grid** (only the panes), **Both** (the board to the right of the panes; drag the line between them to change its width) or **Board** (only the board). A narrow window has room for one of them.
+Switch on "Task Board" in the ⋮ menu of the tool window. The setting belongs to the project and is off by default. A switch in the title bar of the tool window then chooses what it shows: **Grid** (only the panes), **Both** (the board to the right of the panes; drag the line between them to change its width) or **Board** (only the board). A narrow window has room for one of them, and its title bar leaves out the buttons that every pane has as well.
+
+The board needs no other switch. "Let Agents Control the Grid" is only about Claude sessions and external tools starting sessions by themselves; it can stay off. The board only starts agents for tasks you have approved, up to the limit in the ⋮ menu under "Sessions Agents Can Run at Once".
 
 This is a preview of how it looks and feels: the tasks are invented, no agent is started and nothing is saved except what you have typed, which task is open and your own buttons.
 
@@ -90,7 +92,7 @@ Every session in the grid then gets the `claude-grid` MCP server, so Claude can 
 A session started this way reports `done`, `blocked` or `failed` with a summary. If it is done, its pane moves to the dock for you to review; otherwise it stays open. The rules:
 
 - One task at a time by default: a second session is refused while one is still working or waiting for input, because they share the working copy.
-- With `parallel: true` a session starts next to active ones, up to the limit in the ⋮ menu under "Sessions Agents Can Run at Once" (1 to 8, 3 by default, 1 rules out parallel work). It can be set while "Let Agents Control the Grid" is on, and sessions you open yourself do not count. Only you can change the limit, which takes effect at once; follow-up prompts count towards it too. Parallel sessions still edit the same files, so use it for tasks that do not overlap.
+- With `parallel: true` a session starts next to active ones, up to the limit in the ⋮ menu under "Sessions Agents Can Run at Once" (1 to 8, 3 by default, 1 rules out parallel work). It can be set while "Let Agents Control the Grid" or the task board is on, and sessions you open yourself do not count. Only you can change the limit, which takes effect at once; follow-up prompts count towards it too. Parallel sessions still edit the same files, so use it for tasks that do not overlap.
 - Claude asks you before it creates, reopens, messages or closes a session, unless you allow it for good. Reading the status and the closed list needs no confirmation.
 - A caller can only message or close sessions that were started through the API, never your own open ones. Sessions started this way cannot start others, and `bypassPermissions` is not available.
 - Any closed session of the project can be reopened, including your own. From then on it counts as started by the caller: it reports to the caller, which can message and close it. Reopening is refused if Claude has deleted the conversation in the meantime.
