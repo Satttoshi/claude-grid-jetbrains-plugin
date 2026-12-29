@@ -1,9 +1,11 @@
+import com.github.gradle.node.npm.task.NpmTask
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 
 plugins {
     id("java")
     id("org.jetbrains.kotlin.jvm") version "2.4.0"
     id("org.jetbrains.intellij.platform") version "2.20.1"
+    id("com.github.node-gradle.node") version "7.1.0"
 }
 
 group = providers.gradleProperty("pluginGroup").get()
@@ -35,11 +37,37 @@ dependencies {
             local(localPath)
         }
         bundledPlugin("org.jetbrains.plugins.terminal")
+        // The IDE's browser, a plugin of its own since 2026.2. Optional at runtime, see claude-grid-jcef.xml.
+        bundledPlugin("com.intellij.modules.jcef")
         testFramework(TestFrameworkType.Platform)
     }
     testImplementation("junit:junit:4.13.2")
     // The platform test framework needs opentest4j at runtime.
     testImplementation("org.opentest4j:opentest4j:1.3.0")
+}
+
+// The page of the board (board/) becomes one HTML file in the plugin. Gradle fetches Node itself, so that Java is still all
+// a build needs.
+node {
+    download = true
+    version = providers.gradleProperty("nodeVersion")
+    nodeProjectDir = layout.projectDirectory.dir("board")
+    npmInstallCommand = "ci"
+}
+
+val buildBoard by tasks.registering(NpmTask::class) {
+    description = "Builds the page of the board."
+    dependsOn(tasks.npmInstall)
+    val page = layout.buildDirectory.dir("board")
+    npmCommand = listOf("run", "build")
+    args = page.map { listOf("--", "--outDir", it.asFile.path, "--emptyOutDir") }
+    inputs.files(fileTree("board") { exclude("node_modules", "dist") }).withPropertyName("page").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(page)
+    outputs.cacheIf { true }
+}
+
+tasks.processResources {
+    from(buildBoard) { into("board") }
 }
 
 intellijPlatform {
