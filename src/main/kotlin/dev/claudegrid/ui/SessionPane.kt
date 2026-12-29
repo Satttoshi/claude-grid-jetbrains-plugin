@@ -53,6 +53,15 @@ class SessionPane(private val project: Project, val session: ClaudeSession) : JP
             updateBorder()
         }
 
+    /** Lights up while the user points at its task on the board. */
+    var pointedAt: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            updateHeader()
+            updateBorder()
+        }
+
     private val header = JPanel(BorderLayout())
 
     /** Where a drag starts to reorder panes; [GridPanel] installs the drag listener on these. */
@@ -120,12 +129,20 @@ class SessionPane(private val project: Project, val session: ClaudeSession) : JP
         favoriteButton.setIcons(if (session.favorite) FAVORITE_ICON else NOT_FAVORITE_ICON, null, null)
         favoriteButton.toolTipText = if (session.favorite) NOT_FAVORITE_TOOLTIP else FAVORITE_TOOLTIP
         favoriteButton.repaint()
-        // A favorite has to be found at a glance among many panes: tinted header and a border in the star's color.
-        header.background = if (session.favorite) FAVORITE_HEADER_COLOR else null
+        updateHeader()
         updateBorder()
         doneButton.setIcons(if (session.done) DONE_ICON else AllIcons.Actions.Checked, null, null)
         doneButton.toolTipText = if (session.done) NOT_DONE_TOOLTIP else DONE_TOOLTIP
         doneButton.repaint()
+    }
+
+    /** A favorite has to be found at a glance among many panes: tinted header and a border in the star's color. */
+    private fun updateHeader() {
+        header.background = when {
+            pointedAt -> POINTED_HEADER_COLOR
+            session.favorite -> FAVORITE_HEADER_COLOR
+            else -> null
+        }
     }
 
     /** The terminal component may have been moved elsewhere (e.g. the pane was rebuilt); make sure it's ours. */
@@ -144,11 +161,12 @@ class SessionPane(private val project: Project, val session: ClaudeSession) : JP
     private fun updateBorder() {
         val color = when {
             dropHighlight -> JBUI.CurrentTheme.DragAndDrop.BORDER_COLOR
+            pointedAt -> JBUI.CurrentTheme.Focus.focusColor()
             focusedPane -> JBUI.CurrentTheme.Focus.focusColor()
             session.favorite -> FAVORITE_BORDER_COLOR
             else -> JBColor.border()
         }
-        border = JBUI.Borders.customLine(color, if (focusedPane || dropHighlight || session.favorite) 2 else 1)
+        border = JBUI.Borders.customLine(color, if (focusedPane || pointedAt || dropHighlight || session.favorite) 2 else 1)
     }
 
     companion object {
@@ -160,6 +178,8 @@ class SessionPane(private val project: Project, val session: ClaudeSession) : JP
         private val NOT_FAVORITE_ICON = IconLoader.getIcon("/icons/starOutline.svg", SessionPane::class.java)
         /** Header background of a favorite pane. */
         private val FAVORITE_HEADER_COLOR = JBColor.namedColor("ClaudeGrid.favoriteHeaderBackground", JBColor(0xFFE9A8, 0x5C4813))
+        /** Header background of the pane whose task the user points at on the board. */
+        val POINTED_HEADER_COLOR = JBColor.namedColor("ClaudeGrid.pointedHeaderBackground", JBColor(0xD4E2FF, 0x2E436E))
         /** Border of a favorite pane (unless it has the focus border) and of its dock chip. */
         val FAVORITE_BORDER_COLOR = JBColor.namedColor("ClaudeGrid.favoriteBorderColor", JBColor(0xE8A317, 0xE0A82E))
         private val FAVORITE_AND_DONE_ICON by lazy { iconRow(FAVORITE_ICON, DONE_ICON) }

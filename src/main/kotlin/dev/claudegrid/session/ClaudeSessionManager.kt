@@ -1,5 +1,6 @@
 package dev.claudegrid.session
 
+import com.google.gson.JsonObject
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -24,6 +25,7 @@ import dev.claudegrid.state.LayoutMode
 import dev.claudegrid.state.SessionState
 import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 interface ClaudeGridListener {
@@ -44,6 +46,15 @@ interface ClaudeGridListener {
 
     /** Move keyboard focus to this session's terminal. */
     fun focusRequested(session: ClaudeSession) {}
+
+    /** The user has gone to this session's pane from somewhere else. */
+    fun paneEntered(session: ClaudeSession) {}
+
+    /** The tasks of the board, or what their agents are doing, changed. */
+    fun tasksChanged() {}
+
+    /** The user points at a task of the board whose session this is, or at none. */
+    fun sessionPointedAt(session: ClaudeSession?) {}
 
     companion object {
         @JvmField
@@ -95,8 +106,9 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         }
 
     /**
-     * How many sessions started through the grid API may be active at once. Only the user changes it; a caller still has
-     * to ask for parallel work. Takes effect with the next call; lowering it does not stop sessions that are already active.
+     * How many sessions started for a task, through the grid API or the board, may be active at once. Only the user changes
+     * it; a caller of the API still has to ask for parallel work. Takes effect with the next start; lowering it does not stop
+     * sessions that are already active.
      */
     var maxParallel: Int
         get() = state.maxParallel.coerceIn(1, ClaudeGridState.MAX_PARALLEL)
@@ -106,6 +118,12 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             state.maxParallel = limit
             publisher.maxParallelChanged()
         }
+
+    /** The sessions that count for [maxParallel]. */
+    val activeWorkers: List<ClaudeSession> get() = _sessions.filter { it.isWorker && it.status.active }
+
+    /** How many more may start. More can be active than allowed right after the user lowered the limit. */
+    val freeWorkers: Int get() = (maxParallel - activeWorkers.size).coerceAtLeast(0)
 
     var maximizedId: String? = null
         private set
@@ -175,8 +193,8 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     }
 
     /**
-     * Starts a session for a caller of the grid API: it works on [WorkerSpec.prompt] right away and is expected to
-     * report back (see [report]). The user keeps the focus they have.
+     * Starts a session for a task: it works on [WorkerSpec.prompt] right away and is expected to report back (see
+     * [report]). The user keeps the focus they have. The caller has to respect [freeWorkers].
      */
     fun createWorker(spec: WorkerSpec): ClaudeSession {
         restoreIfNeeded()
@@ -199,7 +217,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         Files.writeString(ConversationTracker.promptFile(id), if (prompt.startsWith("-")) " $prompt" else prompt)
     }
 
-    /** Shows a session a caller of the grid API started, without moving the focus. */
+    /** Shows a session that was started for a task, without moving the focus. */
     private fun showWorker() {
         // A maximized pane would hide the new one.
         maximizedId = null
@@ -218,6 +236,67 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         setStatus(session, SessionStatus.WORKING)
         return true
     }
+
+    /**
+     * Whether the questions of the board's agents are answered there. Then Claude's hook waits for [answer], and the pane shows
+     * no question meanwhile. Switching it off gives them back to their panes.
+     */
+    internal var questionsAnsweredOnBoard = false
+        set(value) {
+            field = value
+            if (!value) _sessions.forEach(::giveQuestionBack)
+        }
+
+    /** Takes what [session] asks. The hook gets the result: the answer, or null for Claude to ask in the pane. */
+    internal fun takeQuestion(session: ClaudeSession, asked: JsonObject): CompletableFuture<JsonObject?> {
+        val answer = CompletableFuture<JsonObject?>()
+        session.question = asked
+        if (session.owner != BOARD_OWNER || !questionsAnsweredOnBoard) {
+            answer.complete(null)
+        } else {
+            session.heldQuestion = answer
+            AppExecutorUtil.getAppScheduledExecutorService().schedule({
+                onEdt { if (session.heldQuestion === answer) giveQuestionBack(session) }
+            }, QUESTION_SECONDS, TimeUnit.SECONDS)
+            // Claude was interrupted while it waited. No hook tells about that, only its title.
+            answer.whenComplete { _, _ ->
+                if (answer.isCancelled) onEdt {
+                    if (session.heldQuestion !== answer) return@onEdt
+                    session.heldQuestion = null
+                    setStatus(session, SessionStatus.WORKING)
+                    if (!session.busy) settleSoon(session)
+                }
+            }
+        }
+        setStatus(session, SessionStatus.NEEDS_INPUT, "question")
+        return answer
+    }
+
+    /** Answers what [session] asks, by question. Returns false if it is not waiting for that any more. */
+    internal fun answer(session: ClaudeSession, answers: Map<String, String>): Boolean {
+        val held = session.heldQuestion ?: return false
+        val input = session.question?.deepCopy() ?: return false
+        input.add("answers", JsonObject().apply { answers.forEach { (question, answer) -> addProperty(question, answer) } })
+        session.heldQuestion = null
+        setStatus(session, SessionStatus.WORKING)
+        return held.complete(JsonObject().apply {
+            add("hookSpecificOutput", JsonObject().apply {
+                addProperty("hookEventName", "PreToolUse")
+                addProperty("permissionDecision", "allow")
+                add("updatedInput", input)
+            })
+        })
+    }
+
+    /** Lets Claude ask in the pane, where it can be answered from now on. */
+    internal fun giveQuestionBack(session: ClaudeSession) {
+        val held = session.heldQuestion ?: return
+        session.heldQuestion = null
+        held.complete(null)
+        publisher.sessionUpdated(session)
+    }
+
+    private fun onEdt(action: () -> Unit) = ApplicationManager.getApplication().invokeLater(action, ModalityState.any(), project.disposed)
 
     /** Records what a worker says about its task; the session counts as finished once its turn ends. */
     fun report(session: ClaudeSession, outcome: Outcome, summary: String) {
@@ -255,9 +334,9 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     }
 
     /**
-     * Reopens a closed session for a caller of the grid API, whoever started it: it resumes its conversation, works on
-     * [prompt] right away and reports to [owner] from now on. The user keeps the focus they have. Its conversation has
-     * to be known (see [conversationOf]), because Claude's picker takes no prompt.
+     * Reopens a closed session for [owner], whoever started it: it resumes its conversation, works on [prompt] right away
+     * and reports to [owner] from now on. The user keeps the focus they have. There must be nothing in the way, see
+     * [whyNotReopen].
      */
     fun reopenAsWorker(id: String, owner: String, prompt: String): ClaudeSession? {
         restoreIfNeeded()
@@ -272,8 +351,31 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         return session
     }
 
-    /** The conversation a closed session resumes, or null if only Claude's picker can find it. */
-    internal fun conversationOf(closed: SessionState): String? = closed.id?.let { knownConversation(it, closed) }
+    /** Why a closed session cannot go on with a new prompt. */
+    internal enum class NoReopen {
+        /** Only Claude's picker could find its conversation. That would wait for the user, and it takes no prompt. */
+        UNKNOWN,
+
+        /** Its conversation is open in another pane, and two claudes must not write the same one. */
+        OPEN,
+
+        /** Claude has no conversation of it any more, so it would start from scratch and not know what the prompt is about. */
+        GONE,
+    }
+
+    /** The open session that is in the conversation of a closed one. */
+    internal fun openedInstead(closed: SessionState): ClaudeSession? =
+        closed.id?.let { knownConversation(it, closed) }?.let { conversation -> _sessions.find { it.conversationId == conversation } }
+
+    internal fun whyNotReopen(closed: SessionState): NoReopen? {
+        val conversation = closed.id?.let { knownConversation(it, closed) }
+        return when {
+            conversation == null -> NoReopen.UNKNOWN
+            openedInstead(closed) != null -> NoReopen.OPEN
+            ConversationTracker.hasMessages(closed.id!!) == false -> NoReopen.GONE
+            else -> null
+        }
+    }
 
     private fun resumeClosed(id: String, newPrompt: Boolean = false, configure: (ClaudeSession) -> Unit = {}): ClaudeSession? {
         val closed = state.closed.find { it.id == id } ?: return null
@@ -425,11 +527,13 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         when {
             busy && session.status != SessionStatus.NEEDS_INPUT -> setStatus(session, SessionStatus.WORKING)
             // No hook tells about an interrupted turn (Esc); a regular end is reported before this check runs.
-            !busy && session.status == SessionStatus.WORKING -> AppExecutorUtil.getAppScheduledExecutorService().schedule(
-                { ApplicationManager.getApplication().invokeLater({ settleInterrupted(session) }, ModalityState.any(), project.disposed) },
-                INTERRUPT_CHECK_SECONDS, TimeUnit.SECONDS,
-            )
+            !busy && session.status == SessionStatus.WORKING -> settleSoon(session)
         }
+    }
+
+    private fun settleSoon(session: ClaudeSession) {
+        AppExecutorUtil.getAppScheduledExecutorService()
+            .schedule({ onEdt { settleInterrupted(session) } }, INTERRUPT_CHECK_SECONDS, TimeUnit.SECONDS)
     }
 
     internal fun settleInterrupted(session: ClaudeSession) {
@@ -455,6 +559,10 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         if (session !in _sessions) return
         if (!session.minimized) {
             focusedId = session.id
+            if (maximizedId != null && maximizedId != session.id) {
+                maximizedId = null
+                publisher.structureChanged()
+            }
             publisher.focusRequested(session)
             return
         }
@@ -533,7 +641,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
      * Terminates the session and parks it in "Recently closed" so it can be resumed later. A session with nothing to
      * come back to (see [worthKeeping]) is dropped instead, so merely opened panes do not pile up in the history.
      */
-    fun close(session: ClaudeSession, focusNext: Boolean = true) {
+    fun close(session: ClaudeSession, focusNext: Boolean = true, notify: Boolean = true) {
         val position = _sessions.indexOf(session)
         if (position < 0) return
         syncConversation(session)
@@ -547,7 +655,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         GridApiAccess.getInstance(project).revokePane(session.id)
         publisher.structureChanged()
         if (focusNext) focusedSession?.let { publisher.focusRequested(it) }
-        if (keep) notifyClosed(session)
+        if (keep && notify) notifyClosed(session)
     }
 
     /**
@@ -734,6 +842,9 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
         /** How long after Claude's title went idle a turn without a Stop hook counts as interrupted. */
         private const val INTERRUPT_CHECK_SECONDS = 3L
+
+        /** How long a question waits on the board before it goes back to its pane. Claude Code ends a hook after ten minutes. */
+        internal const val QUESTION_SECONDS = 9 * 60L
 
         /** What a saved worker session reported, or null. */
         internal fun SessionState.toReport(): SessionReport? {

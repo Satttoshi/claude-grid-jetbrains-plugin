@@ -14,6 +14,8 @@ import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.session.ClaudeSessionManager.Companion.toReport
+import dev.claudegrid.session.ClaudeSessionManager.NoReopen
+import dev.claudegrid.session.BOARD_OWNER
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.EXTERNAL_OWNER
 import dev.claudegrid.session.Outcome
@@ -122,7 +124,7 @@ internal class GridApi(private val project: Project) : Disposable {
         if (!manager.agentControl && !isWorker(caller)) throw ToolException(SWITCHED_OFF)
     }
 
-    /** A pane controls only the sessions it started; the external controller those of every caller, never the user's own. */
+    /** A pane controls only the sessions it started; the external controller those of every caller, never the user's own or the board's. */
     private fun controlled(caller: Caller, arguments: JsonObject): ClaudeSession {
         val id = required(arguments, "id")
         val session = manager.sessions.find { it.id == id } ?: throw ToolException(
@@ -130,7 +132,7 @@ internal class GridApi(private val project: Project) : Disposable {
         )
         val allowed = when (caller) {
             is Caller.Pane -> session.owner == caller.id
-            Caller.External -> session.isWorker
+            Caller.External -> session.isWorker && session.owner != BOARD_OWNER
         }
         if (!allowed) throw ToolException("\"${session.name}\" was not started by you, so you can only read its status")
         return session
@@ -274,16 +276,13 @@ internal class GridApi(private val project: Project) : Disposable {
         manager.restoreIfNeeded()
         manager.sessions.find { it.id == id }?.let { throw ToolException("\"${it.name}\" is not closed (${it.status.id})") }
         val closed = manager.closedSessions.find { it.id == id } ?: throw ToolException("No closed session has the id $id")
-        // Claude's picker would wait for the user, and it takes no prompt.
-        val conversation = manager.conversationOf(closed)
-            ?: throw ToolException("It is not known which conversation \"${closed.name}\" was in, so only the user can reopen it")
-        // Two claudes must not write the same conversation.
-        manager.sessions.find { it.conversationId == conversation }?.let {
-            throw ToolException("The conversation of \"${closed.name}\" is open in another session, \"${it.name}\" (${it.id})")
-        }
-        // Without its conversation the session would start from scratch and not know what the prompt is about.
-        if (ConversationTracker.hasMessages(id) == false) {
-            throw ToolException("Claude has no conversation of \"${closed.name}\" to resume (it deletes old ones); use $CREATE_SESSION with the full context")
+        when (manager.whyNotReopen(closed)) {
+            NoReopen.UNKNOWN -> throw ToolException("It is not known which conversation \"${closed.name}\" was in, so only the user can reopen it")
+            NoReopen.OPEN -> manager.openedInstead(closed)!!.let {
+                throw ToolException("The conversation of \"${closed.name}\" is open in another session, \"${it.name}\" (${it.id})")
+            }
+            NoReopen.GONE -> throw ToolException("Claude has no conversation of \"${closed.name}\" to resume (it deletes old ones); use $CREATE_SESSION with the full context")
+            null -> Unit
         }
         checkFree(arguments)
         ClaudeGridToolWindowFactory.reveal(project)
@@ -301,7 +300,7 @@ internal class GridApi(private val project: Project) : Disposable {
         val parallel = boolean(arguments, "parallel") ?: false
         // Restored sessions count as well, so they have to be there first.
         manager.restoreIfNeeded()
-        if (!parallel) activeWorkers().firstOrNull()?.let {
+        if (!parallel) manager.activeWorkers.firstOrNull()?.let {
             throw ToolException(
                 "\"${it.name}\" (${it.id}) is still active (${it.status.id}). Only one task runs at a time: wait for it with " +
                     "$WAIT_FOR_SESSIONS, or close it."
@@ -310,23 +309,20 @@ internal class GridApi(private val project: Project) : Disposable {
         checkLimit()
     }
 
-    private fun activeWorkers() = manager.sessions.filter { it.isWorker && it.status in ACTIVE }
-
     /** Refuses to get one more session working than the user allows. */
     private fun checkLimit() {
-        val active = activeWorkers()
-        if (active.size < manager.maxParallel) return
+        if (manager.freeWorkers > 0) return
         throw ToolException(
             "The user allows agents at most ${manager.maxParallel} active at once, and these are: " +
-                active.joinToString { "\"${it.name}\" (${it.id}, ${it.status.id})" } +
-                ". Wait for one with $WAIT_FOR_SESSIONS, or close one."
+                manager.activeWorkers.joinToString { "\"${it.name}\" (${it.id}, ${it.status.id})" } +
+                ". Wait for one with $WAIT_FOR_SESSIONS, or close one of yours."
         )
     }
 
     private fun sendMessage(caller: Caller, arguments: JsonObject): JsonObject {
         val session = controlled(caller, arguments)
         // An active session cannot take a message anyway, which is the better answer.
-        if (session.status !in ACTIVE) checkLimit()
+        if (!session.status.active) checkLimit()
         if (!manager.sendPrompt(session, required(arguments, "message"))) {
             throw ToolException("\"${session.name}\" cannot take a message now (${session.status.id}); it has to be idle")
         }
@@ -365,11 +361,9 @@ internal class GridApi(private val project: Project) : Disposable {
             addProperty("revision", revision)
             addProperty("timedOut", timedOut)
             add("parallel", json {
-                val active = activeWorkers().size
                 addProperty("limit", manager.maxParallel)
-                addProperty("active", active)
-                // More can be active than allowed right after the user lowered the limit.
-                addProperty("free", (manager.maxParallel - active).coerceAtLeast(0))
+                addProperty("active", manager.activeWorkers.size)
+                addProperty("free", manager.freeWorkers)
             })
             add("sessions", JsonArray().apply { manager.sessions.forEach { add(describe(it, false)) } })
         }
@@ -480,7 +474,6 @@ internal class GridApi(private val project: Project) : Disposable {
 
         /** Not bypassPermissions: an agent must not be able to start one with more rights than the user would give it. */
         private val PERMISSION_MODES = listOf("default", "acceptEdits", "plan", "auto")
-        private val ACTIVE = setOf(SessionStatus.STARTING, SessionStatus.WORKING, SessionStatus.NEEDS_INPUT)
 
         private const val PARALLEL_ARGUMENT = "Default false. Set it to true to start the session next to active ones, up to the " +
             "limit the user set. Only for independent tasks that change different files: all sessions edit the same working copy."

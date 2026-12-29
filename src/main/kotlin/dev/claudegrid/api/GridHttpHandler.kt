@@ -22,6 +22,7 @@ import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.HttpVersion
 import io.netty.handler.codec.http.QueryStringDecoder
 import org.jetbrains.ide.HttpRequestHandler
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 
 /**
@@ -56,10 +57,12 @@ internal class GridHttpHandler : HttpRequestHandler() {
             val answer: CompletableFuture<out JsonElement?> = try {
                 if (hook) {
                     val event = message.takeIf { it.isJsonObject }?.asJsonObject
-                    val answer = if (event != null && caller is Caller.Pane) {
-                        HookEvents(ClaudeSessionManager.getInstance(project)).handle(caller.id, event)
-                    } else null
-                    CompletableFuture.completedFuture(answer)
+                    if (event != null && caller is Caller.Pane) {
+                        HookEvents(ClaudeSessionManager.getInstance(project)).handle(caller.id, event).also { answer ->
+                            // Claude does not wait for the answer any more.
+                            if (!answer.isDone) channel.closeFuture().addListener { answer.cancel(false) }
+                        }
+                    } else CompletableFuture.completedFuture(null)
                 } else {
                     GridApi.getInstance(project).mcp.handle(message, caller)
                 }
@@ -67,7 +70,9 @@ internal class GridHttpHandler : HttpRequestHandler() {
                 CompletableFuture.failedFuture(e)
             }
             answer.whenComplete { body, failure ->
-                if (failure != null) {
+                if (failure is CancellationException) {
+                    // Nobody is there any more to hear it.
+                } else if (failure != null) {
                     LOG.warn("Grid API request failed", failure)
                     reply(HttpResponseStatus.INTERNAL_SERVER_ERROR)
                 } else {

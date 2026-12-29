@@ -3,6 +3,7 @@ package dev.claudegrid.api
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.openapi.util.SystemInfo
+import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.session.ConversationTracker
 import java.nio.file.Files
 import java.nio.file.Path
@@ -58,20 +59,27 @@ object ApiFiles {
      * versions know as well, because claude warns about unknown ones at every start.
      */
     fun statusHooks(): JsonObject {
-        val command = "if [ -n \"\$$URL_ENV\" ]; then curl -sf -m 5 --noproxy '*' -H \"Authorization: Bearer \$$TOKEN_ENV\" " +
+        fun command(seconds: Long) = "if [ -n \"\$$URL_ENV\" ]; then curl -sf -m $seconds --noproxy '*' -H \"Authorization: Bearer \$$TOKEN_ENV\" " +
             "-H 'Content-Type: application/json' --data-binary @- \"\$$URL_ENV/hook\" 2>/dev/null; fi; true"
         return json {
-            for ((event, matcher) in HookEvents.EVENTS) add(event, commandHook(command, matcher))
+            for (event in HookEvents.EVENTS) {
+                val all = getAsJsonArray(event.name) ?: JsonArray().also { add(event.name, it) }
+                // Each limit is a bit longer than the one before it, so that the board gives a question back before curl gives up.
+                val waiting = ClaudeSessionManager.QUESTION_SECONDS + 30
+                all.addAll(if (event.waits) commandHook(command(waiting), event.matcher, waiting + 30) else commandHook(command(5), event.matcher))
+            }
         }
     }
 
-    fun commandHook(command: String, matcher: String? = null): JsonArray = JsonArray().apply {
+    /** [timeout] in seconds; without one, Claude Code decides. */
+    fun commandHook(command: String, matcher: String? = null, timeout: Long? = null): JsonArray = JsonArray().apply {
         add(json {
             matcher?.let { addProperty("matcher", it) }
             add("hooks", JsonArray().apply {
                 add(json {
                     addProperty("type", "command")
                     addProperty("command", command)
+                    timeout?.let { addProperty("timeout", it) }
                 })
             })
         })

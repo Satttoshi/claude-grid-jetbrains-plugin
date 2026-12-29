@@ -1,8 +1,10 @@
 package dev.claudegrid.session
 
+import com.google.gson.JsonObject
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
 import dev.claudegrid.compat.EmbeddedTerminal
+import java.util.concurrent.CompletableFuture
 
 /**
  * One Claude Code session: a shell in [workDir] running `claude`.
@@ -62,11 +64,11 @@ class ClaudeSession(
     var favorite: Boolean = false
         internal set
 
-    /** Who created or last reopened this session through the grid API (a pane id or [EXTERNAL_OWNER]); null if only the user did. */
+    /** Who created or last reopened this session for a task (a pane id, [EXTERNAL_OWNER] or [BOARD_OWNER]); null if only the user did. */
     var owner: String? = null
         internal set
 
-    /** Started or reopened through the grid API to work on one task and report back. */
+    /** Started or reopened to work on one task and report back. */
     val isWorker: Boolean get() = owner != null
 
     /** Launch options of a worker, kept so a reload or restart starts it the same way. */
@@ -90,6 +92,17 @@ class ClaudeSession(
     var statusDetail: String? = null
         private set
 
+    /** What Claude's question tool was called with, while it waits for the answer. */
+    var question: JsonObject? = null
+        internal set
+
+    /** What Claude wants to be allowed to do, in one sentence, while it waits for that. */
+    var permission: String? = null
+        internal set
+
+    /** Claude's hook, which waits for the answer to [question]. Meanwhile the pane shows no question. */
+    internal var heldQuestion: CompletableFuture<JsonObject?>? = null
+
     /** Claude's final message of the last finished turn. */
     var lastMessage: String? = null
         internal set
@@ -101,6 +114,10 @@ class ClaudeSession(
     internal fun updateStatus(status: SessionStatus, detail: String?): Boolean {
         if (status == this.status && detail == statusDetail) return false
         if (status != this.status) statusSince = System.currentTimeMillis()
+        if (status != SessionStatus.NEEDS_INPUT) {
+            question = null
+            permission = null
+        }
         this.status = status
         statusDetail = detail
         return true
@@ -120,5 +137,7 @@ class ClaudeSession(
         Disposer.register(this, terminal)
     }
 
-    override fun dispose() = Unit
+    override fun dispose() {
+        heldQuestion?.complete(null)
+    }
 }

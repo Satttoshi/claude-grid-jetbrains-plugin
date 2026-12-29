@@ -41,12 +41,18 @@ class GridPanel(private val project: Project) : JPanel(BorderLayout()), Disposab
     private val panes = mutableMapOf<String, SessionPane>()
     private val dock = SessionDock(project)
 
+    /** The pane that has the focus, or had it when the user left the IDE; null while the focus is elsewhere in the IDE. */
+    private var entered: SessionPane? = null
+
     private val focusListener = PropertyChangeListener { evt ->
         val owner = evt.newValue as? java.awt.Component ?: return@PropertyChangeListener
-        val pane = SwingUtilities.getAncestorOfClass(SessionPane::class.java, owner) as? SessionPane ?: return@PropertyChangeListener
-        if (pane in panes.values) {
+        val pane = (SwingUtilities.getAncestorOfClass(SessionPane::class.java, owner) as? SessionPane)?.takeIf { it in panes.values }
+        val before = entered
+        entered = pane
+        if (pane != null) {
             manager.focusedId = pane.session.id
             updateFocusHighlight()
+            if (pane !== before) project.messageBus.syncPublisher(ClaudeGridListener.TOPIC).paneEntered(pane.session)
         }
     }
 
@@ -63,6 +69,10 @@ class GridPanel(private val project: Project) : JPanel(BorderLayout()), Disposab
                 val terminal = session.terminal ?: return
                 IdeFocusManager.getInstance(project).requestFocus(terminal.preferredFocusableComponent, true)
                 pane.focusedPane = true
+            }
+            override fun sessionPointedAt(session: ClaudeSession?) {
+                panes.values.forEach { it.pointedAt = it.session === session }
+                dock.pointAt(session)
             }
         })
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addPropertyChangeListener("focusOwner", focusListener)
@@ -242,6 +252,7 @@ class GridPanel(private val project: Project) : JPanel(BorderLayout()), Disposab
 
     override fun dispose() {
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removePropertyChangeListener("focusOwner", focusListener)
+        entered = null
         // Detach terminals so the closed editor doesn't hold them; sessions stay alive in the manager.
         panes.values.forEach { pane -> pane.session.terminal?.let { pane.remove(it.component) } }
         panes.clear()

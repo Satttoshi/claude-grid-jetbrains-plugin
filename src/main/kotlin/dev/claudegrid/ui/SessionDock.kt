@@ -48,6 +48,16 @@ class SessionDock(private val project: Project) : JPanel(WrapLayout(FlowLayout.L
         chips[session.id]?.refresh()
     }
 
+    /** Lights up the chip of the session whose task the user points at on the board. */
+    fun pointAt(session: ClaudeSession?) = chips.values.forEach { chip ->
+        val pointed = chip.session === session
+        if (pointed != chip.isOpaque) {
+            chip.isOpaque = pointed
+            chip.background = if (pointed) SessionPane.POINTED_HEADER_COLOR else null
+            chip.repaint()
+        }
+    }
+
     private inner class Chip(val session: ClaudeSession) : JBLabel() {
         init {
             iconTextGap = JBUI.scale(5)

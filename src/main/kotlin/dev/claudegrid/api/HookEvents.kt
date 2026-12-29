@@ -4,12 +4,24 @@ import com.google.gson.JsonObject
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.session.SessionStatus
+import java.util.concurrent.CompletableFuture
 
 /** Turns the events Claude's hooks report into the session's status. */
 internal class HookEvents(private val manager: ClaudeSessionManager) {
-    /** Handles the hook input [event] of pane [paneId]; returns the hook's answer to Claude, if any. */
-    fun handle(paneId: String, event: JsonObject): JsonObject? {
-        val session = manager.sessions.find { it.id == paneId } ?: return null
+    /**
+     * Handles the hook input [event] of pane [paneId]; returns the hook's answer to Claude, if any. Only a question may take
+     * its time to be answered.
+     */
+    fun handle(paneId: String, event: JsonObject): CompletableFuture<JsonObject?> {
+        val session = manager.sessions.find { it.id == paneId } ?: return CompletableFuture.completedFuture(null)
+        val question = event.get("tool_input") as? JsonObject
+        if (event.string("hook_event_name") == "PreToolUse" && event.string("tool_name") != "ExitPlanMode" && question != null) {
+            return manager.takeQuestion(session, question)
+        }
+        return CompletableFuture.completedFuture(handle(session, event))
+    }
+
+    private fun handle(session: ClaudeSession, event: JsonObject): JsonObject? {
         when (event.string("hook_event_name")) {
             // Claude is up. After an exit as well: a resume without a conversation ends right away, and the launch
             // command starts claude again. In other states it only switched or compacted its conversation.
@@ -20,11 +32,14 @@ internal class HookEvents(private val manager: ClaudeSessionManager) {
                 session.awaitingPrompt = false
                 working(session)
             }
-            // Both ask the user something without a permission request being involved.
-            "PreToolUse" -> needsInput(session, if (event.string("tool_name") == "ExitPlanMode") "plan approval" else "question")
-            "PermissionRequest" -> needsInput(session, "permission for ${event.string("tool_name") ?: "a tool"}")
+            // A question and a plan ask the user something without a permission request being involved.
+            "PreToolUse" -> if (event.string("tool_name") == "ExitPlanMode") needsInput(session, "plan approval", "It has a plan and wants to begin with it.")
+                else needsInput(session, "question", null)
+            "PermissionRequest" -> needsInput(session, "permission for ${event.string("tool_name") ?: "a tool"}", wish(event))
             // Comes seconds after a permission request, which said more precisely what it is about.
-            "Notification" -> if (session.status != SessionStatus.NEEDS_INPUT) needsInput(session, event.string("message") ?: "waiting for input")
+            "Notification" -> if (session.status != SessionStatus.NEEDS_INPUT) {
+                (event.string("message") ?: "waiting for input").let { needsInput(session, it, it) }
+            }
             // The tool ran, so whatever it was waiting for has been answered.
             "PostToolUse" -> if (session.status == SessionStatus.NEEDS_INPUT) working(session)
             "Stop" -> return stopped(session, event)
@@ -43,7 +58,25 @@ internal class HookEvents(private val manager: ClaudeSessionManager) {
         manager.setStatus(session, SessionStatus.WORKING)
     }
 
-    private fun needsInput(session: ClaudeSession, detail: String) = manager.setStatus(session, SessionStatus.NEEDS_INPUT, detail)
+    private fun needsInput(session: ClaudeSession, detail: String, permission: String?) {
+        session.question = null
+        session.permission = permission
+        manager.setStatus(session, SessionStatus.NEEDS_INPUT, detail)
+    }
+
+    /** What Claude wants to be allowed, as a sentence. */
+    private fun wish(event: JsonObject): String {
+        val input = event.get("tool_input") as? JsonObject
+        fun of(name: String) = input?.string(name)?.lines()?.let { if (it.size > 1) "${it.first()} …" else it.first() }?.take(MAX_WISH)
+            ?.let { if ('`' in it) it else "`$it`" }
+        return when (val tool = event.string("tool_name")) {
+            "Bash", "PowerShell" -> of("command")?.let { "It wants to run $it" }
+            "Edit", "MultiEdit", "Write", "NotebookEdit" -> (of("file_path") ?: of("notebook_path"))?.let { "It wants to change $it" }
+            "Read" -> of("file_path")?.let { "It wants to read $it" }
+            "WebFetch" -> of("url")?.let { "It wants to read $it" }
+            else -> tool?.let { "It wants to use `$it`" }
+        } ?: "It wants to be allowed something."
+    }
 
     private fun stopped(session: ClaudeSession, event: JsonObject): JsonObject? {
         session.lastMessage = event.string("last_assistant_message") ?: session.lastMessage
@@ -66,18 +99,24 @@ internal class HookEvents(private val manager: ClaudeSessionManager) {
         return null
     }
 
+    /** An event of Claude Code. If it [waits], its answer may take until the user has given it; every other one is answered at once. */
+    class Event(val name: String, val matcher: String? = null, val waits: Boolean = false)
+
     companion object {
-        /** The events to forward, with the matcher for each. */
-        val EVENTS: Map<String, String?> = mapOf(
-            "SessionStart" to null,
-            "UserPromptSubmit" to null,
-            "PreToolUse" to "AskUserQuestion|ExitPlanMode",
-            "PermissionRequest" to null,
-            "PostToolUse" to null,
-            "Notification" to "permission_prompt|elicitation_dialog",
-            "Stop" to null,
-            "StopFailure" to null,
-            "SessionEnd" to null,
+        private const val MAX_WISH = 300
+
+        /** The events to forward. */
+        val EVENTS = listOf(
+            Event("SessionStart"),
+            Event("UserPromptSubmit"),
+            Event("PreToolUse", "AskUserQuestion", waits = true),
+            Event("PreToolUse", "ExitPlanMode"),
+            Event("PermissionRequest"),
+            Event("PostToolUse"),
+            Event("Notification", "permission_prompt|elicitation_dialog"),
+            Event("Stop"),
+            Event("StopFailure"),
+            Event("SessionEnd"),
         )
 
         const val REMINDER = "You have not reported the result of your task yet. If it is finished, or you cannot go on " +

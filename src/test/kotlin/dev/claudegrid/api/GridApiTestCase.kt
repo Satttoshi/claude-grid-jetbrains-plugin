@@ -68,6 +68,9 @@ abstract class GridApiTestCase : BasePlatformTestCase() {
     }
 
     internal fun hook(session: ClaudeSession, event: String, fields: String = ""): JsonObject? =
+        hookLater(session, event, fields).also { assertTrue("Claude waits", it.isDone) }.get()
+
+    internal fun hookLater(session: ClaudeSession, event: String, fields: String = ""): CompletableFuture<JsonObject?> =
         HookEvents(manager).handle(session.id, parse("""{"hook_event_name":"$event"$fields}""").asJsonObject)
 
     /** The worker does its task and reports. */

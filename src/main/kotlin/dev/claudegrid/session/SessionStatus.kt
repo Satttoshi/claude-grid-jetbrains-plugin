@@ -20,7 +20,10 @@ enum class SessionStatus(val settled: Boolean) {
     ERROR(true),
 
     /** Claude quit; only the shell is left in the pane. */
-    EXITED(true),
+    EXITED(true);
+
+    /** Counts for the limit the user has set: it works, or goes on as soon as it is answered. */
+    val active: Boolean get() = this == STARTING || this == WORKING || this == NEEDS_INPUT
 }
 
 enum class Outcome { DONE, BLOCKED, FAILED }
@@ -28,7 +31,7 @@ enum class Outcome { DONE, BLOCKED, FAILED }
 /** What a worker session said about its task when it finished. */
 class SessionReport(val outcome: Outcome, val summary: String, val at: Long)
 
-/** A session to be started by a caller of the grid API. [owner] is the pane id of the caller, or [EXTERNAL_OWNER]. */
+/** A session to be started for a task. [owner] is the pane id of the caller, or [EXTERNAL_OWNER], or [BOARD_OWNER]. */
 class WorkerSpec(
     val owner: String,
     val title: String,
@@ -39,3 +42,6 @@ class WorkerSpec(
 
 /** Owner of the sessions created by a tool outside the grid. */
 const val EXTERNAL_OWNER = "external"
+
+/** Owner of the sessions that work on a task of the board. No caller of the grid API may touch them. */
+const val BOARD_OWNER = "board"
