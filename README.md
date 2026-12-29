@@ -13,7 +13,7 @@ A JetBrains IDE plugin that shows several [Claude Code](https://docs.claude.com/
 - Mark a session as done (check button in the pane header, or the dock chip's context menu) to see at a glance which sessions are resolved. The mark is kept across restarts, reloads and close/reopen.
 - Star a session as a favorite (star button in the pane header, or the dock chip's context menu) to make it stand out: the pane gets a highlighted header and border, and the star shows on the pane, its dock chip and its entry in the closed lists, and is kept like the done mark.
 - Let Claude or your own tools start sessions and follow their status through an MCP server, if you switch it on (see [below](#let-agents-and-tools-run-sessions-mcp)).
-- A task board beside the panes, if you switch it on (see [below](#task-board)). Preview: its tasks are still invented.
+- A task board beside the panes, if you switch it on (see [below](#task-board)): write down ideas, approve them, and agents work on them in the panes.
 - Reopen recently closed sessions, or resume any conversation through Claude's own picker.
 
 ## Requirements
@@ -56,7 +56,14 @@ Switch on "Task Board" in the ⋮ menu of the tool window. The setting belongs t
 
 The board needs no other switch. "Let Agents Control the Grid" is only about Claude sessions and external tools starting sessions by themselves; it can stay off. The board only starts agents for tasks you have approved, up to the limit in the ⋮ menu under "Sessions Agents Can Run at Once".
 
-This is a preview of how it looks and feels: the tasks are invented, no agent is started and nothing is saved except what you have typed, which task is open and your own buttons.
+A task goes through these steps, each with its next step as a button:
+
+1. **Ideas**: what you have written down. Nothing happens to it.
+2. **Approved**: "Start" gives it to an agent in a new pane, with its text, the note of its category and how to work and report.
+3. **Working**: a click on the task brings its pane to the front. "Stop" ends the agent; its files stay as they are.
+4. **Waits for you**: the agent is done, has a question or is stuck. Questions are answered on the board, or in the pane if you prefer. What Claude wants to be allowed to do is decided in its pane. Accept the result, or send it back with what is missing: the same session goes on.
+
+An accepted task moves to the archive and its pane is closed. While the board is not in sight, a notification tells you when something waits, and the icon of the tool window and the switch have a mark.
 
 | Key | On the board |
 | --- | --- |
@@ -64,11 +71,41 @@ This is a preview of how it looks and feels: the tasks are invented, no agent is
 | `Enter` | Do its next step: approve, start, answer, accept |
 | `Escape` | Go back to the pane you came from |
 
-Rest the pointer on a symbol to read what it means. The list of categories beside a new idea has an entry to add one, and a cross to remove one together with its tasks.
+Rest the pointer on a symbol to read what it means. The list of categories beside a new idea has an entry to add one, and a cross to remove one together with its tasks. The lines next to the cross open a note: what every agent should know that works on a task of this category, for example where its files are.
 
 A finished task can have buttons of your own next to "Send back": "+ Button" asks for a name and a prompt, for example "Submit" and `/submit`. The button then opens a field for anything you want to add, and sends both to the agent that worked on the task. Your buttons belong to the project but are kept on your computer only; the board never takes them from a file in the repository.
 
 Type `/` in any text field of the board to choose from the skills and commands Claude Code has in this project: those in `.claude/skills` and `.claude/commands`, from the project directory up to the root of the repository, and your own in `~/.claude`. The ones it knows are highlighted. Skills of plugins and of directories below the project are not suggested, but you can type them. Web addresses in tasks and reports open in your browser.
+
+### The task list
+
+The tasks are a Markdown file in the project, `.claude-grid/TASKS.md`, with the archive `ARCHIVE.md` beside it. You can edit it by hand at any time, also while the board is open:
+
+```markdown
+## Garden
+
+> Notes for the agents: the beds are numbered from the gate.
+
+- [ ] An idea
+  More about it, in as many lines as you like.
+- [!] An approved task <!-- 12 ok=31bca23b -->
+```
+
+`~` is a task somebody works on, `?` one that is done and waits for you, `-` one that is stuck. The comment holds the number and stands for the text that was approved: if the text changes, the task is an idea again.
+
+An approval only counts on the computer where you gave it. A task that is approved in the file alone, because it came with a `git pull` for example, waits for your approval, so a repository cannot start an agent.
+
+`.claude-grid/board.json` is optional:
+
+```json
+{
+  "tasks": "docs/tasks.md",
+  "instructions": "docs/for-agents.md",
+  "colours": { "dark": { "accent": "#aa3377" }, "light": { "accent": "#aa3377" } }
+}
+```
+
+`instructions` is a Markdown file that every agent gets with its task (`.claude-grid/instructions.md` if nothing else is said). Both files have to be in the project. The colours are `panel`, `ground`, `line`, `text`, `quiet`, `accent`, `on-accent`, `link`, `good`, `bad` and `hover`; the others come from the theme, and text that could not be read is corrected.
 
 The board needs the IDE's built-in browser (JCEF). Without it the grid works as before, and the board says why it is not there.
 

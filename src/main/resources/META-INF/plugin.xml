@@ -18,6 +18,8 @@
           <li>Star a session as a favorite to make it stand out in the grid, the dock and the closed list.</li>
           <li>Reload a session to pick up changed settings or MCP servers; it restarts Claude and resumes the same conversation.</li>
           <li>Let Claude or your own tools start sessions for a list of tasks and follow their status, through a built-in MCP server (off until you switch it on).</li>
+          <li>A task board beside the panes: write down ideas, approve them, and Claude works on them in the panes, asks you
+              and waits for you to accept the result (off until you switch it on).</li>
           <li>Reopen recently closed sessions, or resume any conversation through Claude's picker.</li>
         </ul>
         <p>Requires the <code>claude</code> CLI on your <code>PATH</code>.</p>
