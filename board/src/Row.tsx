@@ -1,6 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { OwnButton, Question, Task } from './bridge';
-import { Button, Field, Glyph, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
+import { Field } from './Field';
+import { Button, Glyph, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
 import { tip } from './Tips';
 
 const NAMES: Record<Shown, string> = {
@@ -35,7 +36,7 @@ export function Row({ task, state, open, trouble, point }: {
             : state === 'ask' && task.permission ? 'The agent asks to be allowed something. You decide that in its pane.' : MEANS[state]
         } />
         <button type="button" className="title" aria-expanded={open} onClick={() => toggle(task.key)}>
-          <span className="unseen">{NAMES[state]}: </span><Rich text={title} />
+          <span className="unseen">{NAMES[state]}: </span><Rich text={title} links={false} />
         </button>
         {state === 'working' && task.since !== undefined && <Since time={task.since} />}
         {name && (
@@ -139,7 +140,7 @@ function Reply({ task, hint, button, children }: { task: Task; hint: string; but
   };
   return (
     <>
-      {button && <p className="quiet">Sends <code>{button.prompt}</code></p>}
+      {button && <p className="quiet">Sends <Rich text={/^\/\S+$/.test(button.prompt) ? `\`${button.prompt}\`` : button.prompt} /></p>}
       <Field autoFocus={mode !== null} aria-label={hint} placeholder={hint} value={text} onChange={(event) => setText(event.target.value)} send={send} />
       <Buttons>
         <Button main disabled={!button && !text.trim()} onClick={send}>{button?.name ?? 'Send'}</Button>
@@ -248,7 +249,7 @@ function Questions({ task, questions, children }: { task: Task; questions: Quest
     <>
       {questions.map((question, at) => (
         <div key={question.question} className="question" role="group" aria-label={question.question} onKeyDown={walk}>
-          <p>{question.question}</p>
+          <p><Rich text={question.question} /></p>
           <div className={question.options.some((option) => option.description) ? 'choices tall' : 'choices'}>
             {question.options.map(({ label, description }) => (
               <Button

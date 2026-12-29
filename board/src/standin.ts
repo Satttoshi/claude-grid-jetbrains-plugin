@@ -1,5 +1,5 @@
 // Stands in for the plugin: invented tasks, and agents that only pretend. For looking at the page in a normal browser.
-import type { Answer, Ask, BoardState, Bridge, First, FromPlugin, Look, Question, Task, Tell } from './bridge';
+import type { Answer, Ask, BoardState, Bridge, First, FromPlugin, Look, Question, Skill, Task, Tell } from './bridge';
 
 const DARK: Look = {
   dark: true, still: false, size: 13, font: 'Inter', mono: 'JetBrains Mono',
@@ -18,12 +18,20 @@ const LIGHT: Look = {
 
 const minutes = (count: number) => Date.now() - count * 60_000;
 
+const SKILLS: Skill[] = [
+  { name: 'submit', means: 'Runs the tests, opens a pull request and works through its review.', hint: '[what to look at]', personal: false },
+  { name: 'submit-draft', means: 'The same, but the pull request stays a draft.', personal: false },
+  { name: 'release-notes', means: 'Writes down what has changed since the last version.', hint: '[version]', personal: false },
+  { name: 'app:screenshots', means: 'Takes pictures of every page of the app in both themes, so that they can be compared with those of the last version.', personal: false },
+  { name: 'tidy', means: 'Looks through the last change for what can be left out.', personal: true },
+];
+
 /** What happens to a task while an agent has it: after so many steps it asks, or it is done. */
 interface Script { steps: number; questions?: Question[]; said: string }
 
 const tasks = (): Task[] => [
   { key: 't31', number: 31, place: 'App', state: 'check', pane: true, text: 'Show the wind as an arrow that turns',
-    said: 'The arrow points where the wind goes and turns the short way round. The number stays below it.\n\nTo see it: open the app and pull down to load again. `npm run demo` changes the wind every two seconds.' },
+    said: 'The arrow points where the wind goes and turns the short way round. The number stays below it.\n\nTo see it: open the app and pull down to load again. `npm run demo` changes the wind every two seconds.\n\nIt is in [pull request 12](https://example.org/weather/pull/12), and the page is at http://localhost:4173/wind.' },
   { key: 't34', number: 34, place: 'App', state: 'ask', pane: true, since: minutes(6), text: 'Warn before frost\nA short message on the phone, not a sound.',
     questions: [{ question: 'When should the warning come?', options: [
       { label: 'The evening before', description: 'At 18:00, if the night is forecast below 0 °C' },
@@ -31,7 +39,7 @@ const tasks = (): Task[] => [
   { key: 't29', number: 29, place: 'Sensors', state: 'stuck', pane: true, text: 'Read the old rain gauge',
     said: 'The gauge answers only with a password, and I found none in the project. I need it, or somebody who can reset the gauge.' },
   { key: 't35', number: 35, place: 'App', state: 'working', pane: true, since: minutes(3), text: 'Draw the week as one line\nToday is thicker than the other days.' },
-  { key: 't36', number: 36, place: 'Website', state: 'ready', text: 'Round the temperature to half degrees' },
+  { key: 't36', number: 36, place: 'Website', state: 'ready', text: 'Round the temperature to half degrees\nThen /submit it. See https://example.org/rounding (only the first part).' },
   { key: 't37', number: null, place: 'Sensors', state: 'idea', text: 'Say when a sensor has been silent for an hour\nOnly once, and again when it is back.' },
   { key: 't38', number: null, place: 'Website', state: 'idea', text: 'Let visitors choose between °C and °F, and remember it for the next visit without asking for an account' },
   { key: 't39', number: null, place: 'Docs', state: 'idea', text: 'Explain how to hang up a sensor\nWith a drawing: **north side**, two metres high, never above a <b>dark</b> roof.' },
@@ -131,7 +139,11 @@ export function standIn(outer?: { first: Omit<First, 'state'>; tell: (tell: Tell
       if (!error) publish();
       resolve(error ? { ok: false, error } : { ok: true });
     }, 180)),
-    tell: (tell) => (outer ? outer.tell(tell) : console.debug('to the plugin', tell)),
+    tell: (tell) => {
+      if (outer) return outer.tell(tell);
+      console.debug('to the plugin', tell);
+      if (tell.do === 'ready') ears.forEach((hear) => hear({ is: 'skills', skills: SKILLS }));
+    },
     listen: (hear) => {
       ears.add(hear);
       const stop = outer?.listen(hear);

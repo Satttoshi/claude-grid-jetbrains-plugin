@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type TextareaHTMLAttributes } from 'react';
-import type { Answer, Ask, OwnButton, Task, TaskState, Tell } from './bridge';
+import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent } from 'react';
+import type { Answer, Ask, OwnButton, Skill, Task, TaskState, Tell } from './bridge';
+import { COMMAND } from './Field';
 import { tip } from './Tips';
 
 /** How a task is shown: like its state, or on its way out because it was accepted. */
@@ -12,6 +13,7 @@ export interface BoardTools {
   /** How many tasks a category has. */
   counts: Record<string, number>;
   auto: boolean;
+  skills: Skill[];
   buttons: OwnButton[];
   setButtons(buttons: OwnButton[]): void;
   /** Which part of the open task is unfolded. */
@@ -50,13 +52,57 @@ export function useDraft(name: string, start = '') {
 export const titleOf = (text: string) => text.split('\n', 1)[0] ?? '';
 export const restOf = (text: string) => text.split('\n').slice(1).join('\n').trim();
 
-/** Tasks and reports are Markdown, but only what helps reading is shown as such. It is always text, never HTML. */
-export function Rich({ text }: { text: string }) {
-  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part, index) => {
-    if (part.length > 2 && part.startsWith('`')) return <code key={index}>{part.slice(1, -1)}</code>;
-    if (part.length > 4 && part.startsWith('**')) return <strong key={index}>{part.slice(2, -2)}</strong>;
-    return part;
+const MARKDOWN = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"'`]+)/;
+const NAMED_LINK = /^\[(.+)\]\((https?:.+)\)$/;
+const LINK = /^https?:\/\/\S+$/;
+
+/** The stop at the end of a sentence is not part of the address, nor is a bracket that was opened before it. */
+function addressIn(text: string) {
+  let url = text;
+  for (;;) {
+    const shorter = url.replace(/[.,;:!?*_]+$/, '');
+    const ends = /[)\]]$/.test(shorter) && shorter.split(/[([]/).length < shorter.split(/[)\]]/).length ? shorter.slice(0, -1) : shorter;
+    if (ends === url) return url;
+    url = ends;
+  }
+}
+
+/**
+ * Tasks and reports are Markdown, but only what helps reading is shown as such. It is always text, never HTML. A title is a
+ * button and has no [links].
+ */
+export function Rich({ text, links = true }: { text: string; links?: boolean }): React.ReactNode {
+  const { skills } = useBoard();
+  const command = (part: string, index: number) => {
+    const skill = part.startsWith('/') && skills.find(({ name }) => `/${name}` === part);
+    return skill ? <span key={index} className="skill" {...tip(part, skill.means)}>{part}</span> : null;
+  };
+  return text.split(MARKDOWN).map((part, index) => {
+    if (part.length > 2 && part.startsWith('`')) {
+      const code = part.slice(1, -1);
+      return command(code, index) ?? (links && LINK.test(code) ? <Link key={index} url={code}><code>{code}</code></Link> : <code key={index}>{code}</code>);
+    }
+    if (part.length > 4 && part.startsWith('**')) return <strong key={index}><Rich text={part.slice(2, -2)} links={links} /></strong>;
+    const [, name, url] = NAMED_LINK.exec(part) ?? [];
+    if (name && url) return links ? <Link key={index} url={url}>{name}</Link> : name;
+    if (links && LINK.test(part)) {
+      const address = addressIn(part);
+      return <Fragment key={index}><Link url={address}>{address}</Link>{part.slice(address.length)}</Fragment>;
+    }
+    return <Fragment key={index}>{part.split(COMMAND).map((word, at) => command(word, at) ?? word)}</Fragment>;
   });
+}
+
+/** Opens in the user's browser. It says where it goes, since the text may say something else. The page itself stays. */
+function Link({ url, children }: { url: string; children: React.ReactNode }) {
+  const { tell } = useBoard();
+  const open = () => tell({ do: 'browse', url });
+  return (
+    <a
+      role="link" tabIndex={0} className="link" onClick={open} {...tip('Opens in your browser', url)}
+      onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); open(); } }}
+    >{children}</a>
+  );
 }
 
 const GLYPHS: Record<Shown, React.ReactNode> = {
@@ -86,23 +132,6 @@ export function SureButton({ question, onClick, children }: { question: string; 
       {asks ? question : children}
     </Button>
   );
-}
-
-/** Grows with its text. Enter sends, Shift+Enter starts a new line. */
-export function Field({ send, onKeyDown, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & { send: (more: boolean) => void }) {
-  const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    onKeyDown?.(event);
-    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-    const { value, selectionStart, selectionEnd } = event.currentTarget;
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      if (!event.repeat) send(event.ctrlKey || event.metaKey);
-    }
-    // Within a text of several lines the arrows belong to the text.
-    const inside = event.key === 'ArrowUp' ? value.slice(0, selectionStart).includes('\n') : value.slice(selectionEnd).includes('\n');
-    if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && inside) event.stopPropagation();
-  };
-  return <textarea rows={1} spellCheck={false} {...props} onKeyDown={keys} />;
 }
 
 /** The category of a task: a small button with a list, where categories are made and removed as well. */

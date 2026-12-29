@@ -62,6 +62,16 @@ export interface OwnButton {
   prompt: string;
 }
 
+/** What can be typed as `/name` in a session: a skill or a command, of the project or of the user. */
+export interface Skill {
+  name: string;
+  means: string;
+  /** What may follow the name, such as `[issue]`. */
+  hint?: string;
+  /** From the home directory, so it is there in every project. */
+  personal: boolean;
+}
+
 /** What the page needs before it draws anything, so that its first picture is the right one. */
 export interface First {
   look: Look;
@@ -98,6 +108,10 @@ export type Tell =
   | { do: 'leave' }
   | { do: 'open'; key: string | null }
   | { do: 'draft'; name: string; text: string }
+  /** The user is about to name a skill, so they are read again. */
+  | { do: 'skills' }
+  /** Opens a web address in the user's browser. */
+  | { do: 'browse'; url: string }
   /** All of them, after the user has changed one. */
   | { do: 'buttons'; buttons: OwnButton[] };
 
@@ -107,6 +121,7 @@ export type FromPlugin =
   | { is: 'look'; look: Look }
   | { is: 'state'; state: BoardState }
   | { is: 'answer'; id: number; answer: Answer }
+  | { is: 'skills'; skills: Skill[] }
   /** The user has chosen the pane of this task. */
   | { is: 'chosen'; key: string }
   /** The user has come here with the keys. */

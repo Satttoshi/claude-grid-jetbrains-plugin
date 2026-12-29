@@ -1,6 +1,9 @@
 package dev.claudegrid.board
 
+import com.intellij.ide.browsers.BrowserLauncher
+import com.intellij.ide.browsers.WebBrowser
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
@@ -14,6 +17,8 @@ import dev.claudegrid.ui.GridPanel
 import dev.claudegrid.ui.GridView
 import dev.claudegrid.ui.ViewSwitch
 import dev.claudegrid.ui.GridWithBoard
+import java.io.File
+import java.nio.file.Path
 import javax.swing.JRadioButton
 
 /** The board beside the panes. */
@@ -209,6 +214,22 @@ class BoardTest : BasePlatformTestCase() {
 
         browsers.made.last().say("""{"version":1,"do":"draft","name":"idea","text":""}""")
         assertEmpty(board.drafts.entries)
+    }
+
+    fun `test only web addresses are opened`() {
+        val opened = mutableListOf<String>()
+        ApplicationManager.getApplication().replaceService(BrowserLauncher::class.java, object : BrowserLauncher() {
+            override fun open(url: String) { opened += url }
+            override fun browse(file: File) { opened += file.path }
+            override fun browse(file: Path) { opened += file.toString() }
+            override fun browse(url: String, browser: WebBrowser?, project: Project?) { opened += url }
+        }, testRootDisposable)
+        board.enabled = true
+        size(1200)
+        for (url in listOf("https://example.org/pull/12", "file:///C:/Windows/notepad.exe", "javascript:alert(1)", "https://example.org/a b", "notepad")) {
+            browsers.made.single().say("""{"version":1,"do":"browse","url":"$url"}""")
+        }
+        assertEquals(listOf("https://example.org/pull/12"), opened)
     }
 
     fun `test the user's own buttons are kept`() {

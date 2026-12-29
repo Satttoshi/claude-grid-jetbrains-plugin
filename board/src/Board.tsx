@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { Ask, BoardState, Bridge, Look, OwnButton, Task } from './bridge';
+import type { Ask, BoardState, Bridge, Look, OwnButton, Skill, Task } from './bridge';
 import { Glide, LEAVE_TIME } from './Glide';
-import { BoardContext, Field, Places, titleOf, useBoard, useDraft, type BoardTools, type Mode, type Shown } from './parts';
+import { Field } from './Field';
+import { BoardContext, Places, titleOf, useBoard, useDraft, type BoardTools, type Mode, type Shown } from './parts';
 import { Row } from './Row';
 import { Tips, tip } from './Tips';
 
@@ -49,6 +50,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
   const [patches, setPatches] = useState<Record<string, Patch>>({});
   const [troubles, setTroubles] = useState<Record<string, string>>({});
   const [news, setNews] = useState('');
+  const [skills, setSkills] = useState<Skill[]>([]);
   const [buttons, showButtons] = useState(first.buttons);
   const [where, setWhere] = useState<'idea' | 'list' | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
@@ -75,6 +77,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
     switch (message.is) {
       case 'look': return setLook(message.look);
       case 'seen': return setSeen(message.seen);
+      case 'skills': return setSkills(message.skills);
       case 'state': {
         const old = new Map(now.current.state.tasks.map((task) => [task.key, task]));
         for (const task of message.state.tasks) {
@@ -169,8 +172,8 @@ export function Board({ bridge }: { bridge: Bridge }) {
   useEffect(() => bridge.tell({ do: 'still', on: still }), [bridge, still]);
 
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, buttons, setButtons, mode, setMode, act, step, toggle, tell: bridge.tell, ask: bridge.ask, ...drafts }),
-    [state.places, state.tasks, state.auto, buttons, setButtons, mode, setMode, act, step, toggle, bridge, drafts],
+    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, tell: bridge.tell, ask: bridge.ask, ...drafts }),
+    [state.places, state.tasks, state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, bridge, drafts],
   );
 
   const keys = (event: KeyboardEvent<HTMLElement>) => {
