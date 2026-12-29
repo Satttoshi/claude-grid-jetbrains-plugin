@@ -79,12 +79,18 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.0.1</h3>
+            <ul>
+              <li>The switch between grid and board is always in the title bar. Choose Both or Board there to switch the
+                  task board on; the tool window's menu is only needed to switch it off completely.</li>
+              <li>In a very narrow tool window the title bar no longer cuts off the switch.</li>
+            </ul>
             <h3>1.0.0</h3>
             <ul>
               <li>New: a task board beside the panes. Write down ideas and approve them; Claude works on them in the
-                  panes, and you accept the result or send it back with what is missing.</li>
-              <li>A switch in the title bar shows the grid, the board or both. Nothing of the board runs in a project
-                  until you choose it there for the first time.</li>
+                  panes, and you accept the result or send it back with what is missing. Off by default: switch on
+                  "Task Board" in the tool window's menu, per project.</li>
+              <li>A switch in the title bar shows the grid, the board or both.</li>
               <li>Claude's questions are answered on the board, with one click or in your own words.</li>
               <li>Board and panes belong together: pointing at a task lights up its pane, a click brings it to the
                   front, and going to a pane opens its task.</li>
