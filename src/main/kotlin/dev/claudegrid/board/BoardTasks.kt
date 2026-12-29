@@ -110,13 +110,16 @@ class BoardTasks(private val project: Project) : Disposable {
         if (memory.boardTasks.isNotEmpty()) refresh()
     }
 
-    private fun inTurn(action: () -> Unit) = worker.execute {
-        try {
-            action()
-        } catch (e: ProcessCanceledException) {
-            // The project is closed.
-        } catch (e: Exception) {
-            LOG.warn("The board could not do something", e)
+    private fun inTurn(action: () -> Unit) {
+        if (worker.isShutdown) return
+        worker.execute {
+            try {
+                action()
+            } catch (e: ProcessCanceledException) {
+                // The project is closed.
+            } catch (e: Exception) {
+                if (!worker.isShutdown) LOG.warn("The board could not do something", e)
+            }
         }
     }
 

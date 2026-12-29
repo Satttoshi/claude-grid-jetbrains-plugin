@@ -179,6 +179,7 @@ class BoardPanel(
     }
 
     private fun tellSeen() {
+        if (gone || project.isDisposed) return
         // While nobody sees the board, questions have to be asked where they can be answered.
         manager.questionsAnsweredOnBoard = ready && isShowing
         if (isShowing) tasks.refresh() else publisher.sessionPointedAt(null)
@@ -245,6 +246,8 @@ class BoardPanel(
         gone = true
         loading.stop()
         redraw.stop()
+        // The tool window goes after the project. Then nobody listens any more, and the sessions let go of their questions.
+        if (project.isDisposed) return
         manager.questionsAnsweredOnBoard = false
         publisher.sessionPointedAt(null)
     }

@@ -15,8 +15,10 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.UIUtil
+import dev.claudegrid.session.BOARD_OWNER
 import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSessionManager
+import dev.claudegrid.session.WorkerSpec
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.FakeTerminal
 import dev.claudegrid.state.ClaudeGridState
@@ -335,6 +337,31 @@ class BoardTest : BasePlatformTestCase() {
         page.act("accept").let { assertEquals(false to "There is nothing to accept yet.", it["ok"].asBoolean to it["error"].asString) }
         val before = page.told.map { it["is"].asString }
         assertEquals("the page knows the change before it gets the answer", "answer", before.last())
+    }
+
+    fun `test closing the project while a question is open causes no error`() {
+        val folder = Files.createTempDirectory("claude-grid-board")
+        Files.createDirectories(folder.resolve(".claude-grid"))
+        Files.writeString(folder.resolve(".claude-grid/TASKS.md"), "## Garden\n\n- [ ] Water the roses\n")
+        val other = PlatformTestUtil.loadAndOpenProject(folder, testRootDisposable)
+        try {
+            val sessions = ClaudeSessionManager.getInstance(other).also { it.terminalFactory = manager.terminalFactory }
+            BoardManager.getInstance(other).enabled = true
+            // Like the content of a tool window, it goes with a service, which is after the project itself.
+            GridWithBoard.create(other, sessions).apply { setSize(1200, 600); doLayout() }
+            val page = browsers.made.last()
+            page.say("""{"version":2,"do":"ready"}""")
+            val agent = sessions.createWorker(WorkerSpec(BOARD_OWNER, "Water the roses", "Water the roses"))
+            sessions.questionsAnsweredOnBoard = true
+            val answer = sessions.takeQuestion(agent, JsonObject())
+            assertFalse(answer.isDone)
+            PlatformTestUtil.forceCloseProjectWithoutSaving(other)
+            assertTrue(page.disposed)
+            assertTrue("Claude does not wait for an answer any more", answer.isDone)
+        } finally {
+            if (!other.isDisposed) PlatformTestUtil.forceCloseProjectWithoutSaving(other)
+            folder.toFile().deleteRecursively()
+        }
     }
 
     fun `test everything is drawn again once a change has settled`() {
