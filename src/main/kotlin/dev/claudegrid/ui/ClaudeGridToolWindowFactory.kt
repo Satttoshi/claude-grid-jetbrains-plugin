@@ -10,7 +10,6 @@ import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ex.ToolWindowEx
 import com.intellij.openapi.wm.impl.content.ToolWindowContentUi
 import com.intellij.ui.content.ContentFactory
-import dev.claudegrid.board.BoardManager
 
 /** Hosts the grid in a sidebar tool window. The toolbar actions live in the tool window's title bar. */
 class ClaudeGridToolWindowFactory : ToolWindowFactory, DumbAware {
@@ -21,9 +20,10 @@ class ClaudeGridToolWindowFactory : ToolWindowFactory, DumbAware {
         content.setPreferredFocusedComponent { host.preferredFocusTarget() }
         toolWindow.contentManager.addContent(content)
         val group = ActionManager.getInstance().getAction("ClaudeGrid.Toolbar") as ActionGroup
-        keepTitleBar(toolWindow, BoardManager.getInstance(project).enabled)
+        // The IDE empties the title bar while the user works elsewhere. With the switch in it, it has to stay.
+        toolWindow.component.putClientProperty(ToolWindowContentUi.DONT_HIDE_TOOLBAR_IN_HEADER, true)
         toolWindow.setTitleActions(listOf(group))
-        (toolWindow as? ToolWindowEx)?.setTabActions(ViewSwitchAction(project, host.switch))
+        (toolWindow as? ToolWindowEx)?.setTabActions(ViewSwitchAction(host.switch))
         toolWindow.setAdditionalGearActions(ActionManager.getInstance().getAction("ClaudeGrid.AgentMenu") as ActionGroup)
     }
 
@@ -33,11 +33,6 @@ class ClaudeGridToolWindowFactory : ToolWindowFactory, DumbAware {
         /** Shows the tool window (restoring sessions on first show), or focuses it if already visible. */
         fun show(project: Project, then: Runnable? = null) {
             ToolWindowManager.getInstance(project).getToolWindow(ID)?.activate(then, true)
-        }
-
-        /** The IDE empties the title bar while the user works elsewhere. With the switch for the board in it, it has to stay. */
-        fun keepTitleBar(toolWindow: ToolWindow, keep: Boolean) {
-            toolWindow.component.putClientProperty(ToolWindowContentUi.DONT_HIDE_TOOLBAR_IN_HEADER, keep)
         }
 
         /** What the tool window shows, or null if it has not been opened yet. */

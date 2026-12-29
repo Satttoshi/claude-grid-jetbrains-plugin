@@ -139,7 +139,7 @@
                description="Limit for the sessions that agents, connected tools and the task board start in this project; your own sessions do not count"/>
         <action id="ClaudeGrid.EnableBoard" class="dev.claudegrid.actions.EnableBoardAction"
                 text="Task Board"
-                description="A board beside the panes: write down ideas, approve them, and follow the agents that work on them. Needs no other switch"/>
+                description="A board beside the panes: write down ideas, approve them, and follow the agents that work on them. The switch in the title bar shows it and switches it on; switched off here, it does not notify you either"/>
         <action id="ClaudeGrid.ToggleBoard" class="dev.claudegrid.actions.ToggleBoardAction"
                 text="Show or Hide Task Board" description="Go to the task board, or back to the panes">
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift B"/>

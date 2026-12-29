@@ -394,6 +394,7 @@ class ToggleAgentControlAction : DumbAwareToggleAction() {
     override fun update(e: AnActionEvent) {
         super.update(e)
         e.presentation.isEnabled = e.project != null
+        e.showIf(GridWithBoard::showsAgentButton)
         // The button has no room for its state in words.
         val board = e.project?.let { BoardManager.getInstance(it).enabled } == true
         e.presentation.description = (if (isSelected(e)) ON else OFF) + if (board) BOARD else ""
@@ -497,7 +498,7 @@ class ConnectExternalToolAction : ClaudeGridAction() {
     }
 }
 
-/** Switches the board on or off for this project. As long as it is off, there is nothing of it but this item in the ⋮ menu. */
+/** Switches the board on or off for this project. The switch in the title bar switches it on as well; this is how to be rid of its marks and notifications. */
 class EnableBoardAction : DumbAwareToggleAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) {
@@ -517,8 +518,7 @@ class EnableBoardAction : DumbAwareToggleAction() {
 class ToggleBoardAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) {
-        val project = e.project
-        e.presentation.isEnabledAndVisible = project != null && BoardManager.getInstance(project).enabled
+        e.presentation.isEnabledAndVisible = e.project != null
     }
 
     override fun actionPerformed(e: AnActionEvent) {

@@ -88,12 +88,13 @@ class BoardTest : BasePlatformTestCase() {
         host.doLayout()
     }
 
-    fun `test nothing happens until the user switches it on`() {
+    fun `test nothing but the switch is there until the user switches it on`() {
         size(1200)
         assertFalse(board.enabled)
         assertFalse(host.boardVisible)
         assertEquals(1200, grid.width)
-        assertFalse(shown(ViewSwitchAction(project, host.switch)))
+        assertTrue(shown(ViewSwitchAction(host.switch)))
+        assertTrue(part(GridView.PANES).isSelected)
         assertEmpty(browsers.made)
 
         board.enabled = true
@@ -101,13 +102,44 @@ class BoardTest : BasePlatformTestCase() {
         assertTrue(host.boardVisible)
         assertSize(1, browsers.made)
         assertEquals(1200 - 400 - 6, grid.width)
-        assertTrue(shown(ViewSwitchAction(project, host.switch)))
 
         board.enabled = false
         host.doLayout()
         assertFalse(host.boardVisible)
         assertTrue(browsers.made.single().disposed)
         assertEquals(1200, grid.width)
+        assertTrue(part(GridView.PANES).isSelected)
+    }
+
+    fun `test choosing the board in the switch switches it on`() {
+        size(1200)
+        part(GridView.BOARD).doClick()
+        assertTrue(board.enabled)
+        assertEquals("it comes up as asked for", GridView.BOARD, host.view)
+        assertSize(1, browsers.made)
+
+        part(GridView.PANES).doClick()
+        assertTrue("the grid only hides it, so agents can still say that they wait", board.enabled)
+        assertEquals(GridView.PANES, host.view)
+
+        board.enabled = false
+        part(GridView.BOTH).doClick()
+        assertTrue(board.enabled)
+        assertEquals(GridView.BOTH, host.view)
+    }
+
+    fun `test the switch and the shortcut switch the board on in a narrow window`() {
+        size(500)
+        part(GridView.BOARD).doClick()
+        assertTrue(board.enabled)
+        assertEquals(GridView.BOARD, host.view)
+
+        board.enabled = false
+        assertEquals(GridView.PANES, host.view)
+        assertTrue(shown(ActionManager.getInstance().getAction("ClaudeGrid.ToggleBoard")))
+        host.toggleBoard()
+        assertTrue(board.enabled)
+        assertEquals(GridView.BOARD, host.view)
     }
 
     fun `test a hidden board keeps its page and starts no second one`() {
@@ -243,10 +275,15 @@ class BoardTest : BasePlatformTestCase() {
 
     fun `test the switch comes before the buttons in a narrow title bar`() {
         size(400)
-        assertTrue("without the board nothing changes", host.showsPaneButtons && host.showsGridButtons)
-        board.enabled = true
+        assertFalse(board.enabled)
         assertFalse(host.showsPaneButtons || host.showsGridButtons)
         assertTrue(host.switch.compact)
+        assertTrue(part(GridView.BOTH).isVisible && host.showsAgentButton)
+        size(360)
+        assertFalse("the last part must not be cut off", part(GridView.BOTH).isVisible)
+        assertTrue(host.showsAgentButton)
+        size(320)
+        assertFalse(host.showsAgentButton)
         size(600)
         assertTrue(host.showsGridButtons && !host.showsPaneButtons)
         size(1200)

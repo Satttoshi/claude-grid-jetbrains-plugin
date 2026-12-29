@@ -13,7 +13,7 @@ A JetBrains IDE plugin that shows several [Claude Code](https://docs.claude.com/
 - Mark a session as done (check button in the pane header, or the dock chip's context menu) to see at a glance which sessions are resolved. The mark is kept across restarts, reloads and close/reopen.
 - Star a session as a favorite (star button in the pane header, or the dock chip's context menu) to make it stand out: the pane gets a highlighted header and border, and the star shows on the pane, its dock chip and its entry in the closed lists, and is kept like the done mark.
 - Let Claude or your own tools start sessions and follow their status through an MCP server, if you switch it on (see [below](#let-agents-and-tools-run-sessions-mcp)).
-- A task board beside the panes, if you switch it on (see [below](#task-board)): write down ideas, approve them, and agents work on them in the panes.
+- A task board beside the panes, if you want it (see [below](#task-board)): write down ideas, approve them, and agents work on them in the panes.
 - Reopen recently closed sessions, or resume any conversation through Claude's own picker.
 
 ## Requirements
@@ -48,11 +48,13 @@ Open the grid via Tools → Open Claude Grid or the "Claude Grid" tool window on
 | Focus Next / Previous Pane | `Ctrl+Alt+Shift+]` / `Ctrl+Alt+Shift+[` |
 | Move Pane Forward / Backward | `Ctrl+Alt+Shift+.` / `Ctrl+Alt+Shift+,` |
 | Reopen Closed Session | `Ctrl+Alt+Shift+T` |
-| Show / Hide Task Board (if it is switched on) | `Ctrl+Alt+Shift+B` |
+| Show / Hide Task Board | `Ctrl+Alt+Shift+B` |
 
 ## Task board
 
-Switch on "Task Board" in the ⋮ menu of the tool window. The setting belongs to the project and is off by default. A switch in the title bar of the tool window then chooses what it shows: **Grid** (only the panes), **Both** (the board to the right of the panes; drag the line between them to change its width) or **Board** (only the board). A narrow window has room for one of them, and its title bar leaves out the buttons that every pane has as well.
+A switch in the title bar of the tool window chooses what it shows: **Grid** (only the panes), **Both** (the board to the right of the panes; drag the line between them to change its width) or **Board** (only the board). A narrow window has room for one of them, and its title bar leaves out the buttons that every pane has as well.
+
+The board is off in a project until you choose **Both** or **Board** for the first time. **Grid** only hides it: agents go on working, and you are still told when something waits. To switch it off completely, take the check mark off "Task Board" in the ⋮ menu.
 
 The board needs no other switch. "Let Agents Control the Grid" is only about Claude sessions and external tools starting sessions by themselves; it can stay off. The board only starts agents for tasks you have approved, up to the limit in the ⋮ menu under "Sessions Agents Can Run at Once".
 

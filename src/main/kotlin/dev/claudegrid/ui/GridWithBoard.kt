@@ -56,7 +56,10 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
 
     /** The same for the buttons that arrange the panes and go from one to the next. */
     val showsGridButtons: Boolean get() = titleHasRoom(MIN_GRID_BUTTONS)
-    private var buttonsShown = true to true
+
+    /** The same for the button of the agent control, which is in the menu beside it as well. */
+    val showsAgentButton: Boolean get() = width >= JBUI.scale(MIN_AGENT_BUTTON)
+    private var buttonsShown = Triple(true, true, true)
 
     val view: GridView get() = if (!boardVisible) GridView.PANES else if (gridVisible) GridView.BOTH else GridView.BOARD
 
@@ -110,11 +113,13 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         arrange()
     }
 
-    /** With [focus] off it only takes the focus if it hides the pane that has it. */
+    /** Switches the board on if it is off. With [focus] off it only takes the focus if it hides the pane that has it. */
     fun showBoard(focus: Boolean) {
         val typing = IdeFocusManager.getInstance(project).focusOwner?.let { SwingUtilities.isDescendingFrom(it, grid) } == true
         boardInFront = true
         board.shown = true
+        // Last, so that it comes up at once the way it was asked for.
+        board.enabled = true
         arrange()
         if (focus || typing && !grid.isVisible) panel?.focusPage()
     }
@@ -187,11 +192,11 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         } else {
             dropBoard()
         }
-        ToolWindowManager.getInstance(project).getToolWindow(ClaudeGridToolWindowFactory.ID)?.let { ClaudeGridToolWindowFactory.keepTitleBar(it, board.enabled) }
         switch.tell(view, roomForBoth = !narrow)
         switch.compact = width < JBUI.scale(MIN_NAMES)
+        switch.tight = width < JBUI.scale(MIN_THREE_PARTS)
         countWaiting()
-        val buttons = showsPaneButtons to showsGridButtons
+        val buttons = Triple(showsPaneButtons, showsGridButtons, showsAgentButton)
         if (buttons != buttonsShown) ActivityTracker.getInstance().inc()
         buttonsShown = buttons
         revalidate()
@@ -203,7 +208,7 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
     }
 
     /** The buttons for panes would only be in the way while the board hides the panes. */
-    private fun titleHasRoom(least: Int) = !board.enabled || gridVisible && width >= JBUI.scale(least)
+    private fun titleHasRoom(least: Int) = gridVisible && width >= JBUI.scale(least)
 
     private fun tooNarrow() = width < JBUI.scale(MIN_GRID + DIVIDER + MIN_BOARD)
 
@@ -265,10 +270,12 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         private const val MIN_BOARD = 320
         private const val DIVIDER = 6
 
-        /** What the title bar needs for the names in the switch, and for the two kinds of buttons beside it. */
+        /** What the title bar needs for the names in the switch, for all its parts, and for the kinds of buttons beside it. */
         private const val MIN_NAMES = 780
+        private const val MIN_THREE_PARTS = 400
         private const val MIN_PANE_BUTTONS = 640
         private const val MIN_GRID_BUTTONS = 530
+        private const val MIN_AGENT_BUTTON = 350
 
         fun create(project: Project, parent: Disposable): GridWithBoard {
             val host = GridWithBoard(project, GridPanel(project))

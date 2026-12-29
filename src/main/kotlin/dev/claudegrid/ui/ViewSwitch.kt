@@ -6,14 +6,12 @@ import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.actionSystem.ex.CustomComponentAction
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.project.DumbAwareAction
-import com.intellij.openapi.project.Project
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.GraphicsUtil
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.claudegrid.board.BoardColours
-import dev.claudegrid.board.BoardManager
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.Color
@@ -42,12 +40,9 @@ enum class GridView(val label: String, val means: String) {
     BOARD("Board", "Only the task board"),
 }
 
-/** Puts the [switch] into the title bar, next to the name of the tool window, while the board is switched on. */
-class ViewSwitchAction(private val project: Project, private val switch: ViewSwitch) : DumbAwareAction(), CustomComponentAction {
+/** Puts the [switch] into the title bar, next to the name of the tool window. It is there while the board is off, too: that is where the user finds it. */
+class ViewSwitchAction(private val switch: ViewSwitch) : DumbAwareAction(), CustomComponentAction {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
-    override fun update(e: AnActionEvent) {
-        e.presentation.isEnabledAndVisible = BoardManager.getInstance(project).enabled
-    }
 
     override fun createCustomComponent(presentation: Presentation, place: String): JComponent = switch
 
@@ -75,6 +70,16 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
         set(value) {
             if (field == value) return
             field = value
+            revalidate()
+            repaint()
+        }
+
+    /** Without the part for both, where the title bar would cut off the last one. There is no room for both then anyway. */
+    var tight = false
+        set(value) {
+            if (field == value) return
+            field = value
+            parts[GridView.BOTH.ordinal].isVisible = !value
             revalidate()
             repaint()
         }
@@ -140,7 +145,7 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
     }
 
     override fun getPreferredSize() =
-        Dimension(JBUI.scale((if (compact) COMPACT_WIDTH else PART_WIDTH) * parts.size + 2 * GAP + MARGIN), JBUI.scale(HEIGHT))
+        Dimension(JBUI.scale((if (compact) COMPACT_WIDTH else PART_WIDTH) * parts.count { it.isVisible } + 2 * GAP + MARGIN), JBUI.scale(HEIGHT))
 
     override fun getMinimumSize(): Dimension = preferredSize
 
@@ -155,11 +160,11 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
             isOpaque = false
         }
 
-        private val partWidth get() = (width - 2 * JBUI.scale(GAP)) / parts.size.toDouble()
+        private val partWidth get() = (width - 2 * JBUI.scale(GAP)) / parts.count { it.isVisible }.toDouble()
 
         override fun doLayout() {
             val gap = JBUI.scale(GAP)
-            parts.forEachIndexed { at, part -> part.setBounds(gap + (at * partWidth).roundToInt(), gap, partWidth.roundToInt(), height - 2 * gap) }
+            parts.filter { it.isVisible }.forEachIndexed { at, part -> part.setBounds(gap + (at * partWidth).roundToInt(), gap, partWidth.roundToInt(), height - 2 * gap) }
         }
 
         override fun paintComponent(g: Graphics) {
@@ -174,7 +179,7 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
             val line = JBUI.scale(1).toDouble()
             g2.fill(RoundRectangle2D.Double(line, line, width - 2 * line, height - 2 * line, arc - line, arc - line))
             g2.color = markColour()
-            g2.fill(RoundRectangle2D.Double(gap + mark * partWidth, gap, partWidth, height - 2 * gap, arc - gap, arc - gap))
+            g2.fill(RoundRectangle2D.Double(gap + (if (tight) mark / 2 else mark) * partWidth, gap, partWidth, height - 2 * gap, arc - gap, arc - gap))
             g2.dispose()
         }
     }
