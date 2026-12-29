@@ -32,7 +32,7 @@ import kotlin.math.roundToInt
 class GridWithBoard(private val project: Project, private val grid: GridPanel) : JPanel(null), Disposable {
     private val board = BoardManager.getInstance(project)
     private val divider = Divider()
-    private val switch = ViewSwitch(this, { !board.still }, ::show)
+    private val switch = ViewSwitch({ !board.still }, ::show)
     private var panel: BoardPanel? = null
 
     /** Only counts while the window is narrow. */

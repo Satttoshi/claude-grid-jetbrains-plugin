@@ -1,11 +1,8 @@
 package dev.claudegrid.ui
 
-import com.intellij.openapi.Disposable
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.ui.JBColor
-import com.intellij.util.animation.Easing
-import com.intellij.util.animation.JBAnimator
-import com.intellij.util.animation.animation
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.GraphicsUtil
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -19,12 +16,13 @@ import java.awt.Graphics2D
 import java.awt.event.ItemEvent
 import java.awt.geom.Path2D
 import java.awt.geom.RoundRectangle2D
-import java.util.function.DoubleConsumer
 import javax.swing.ButtonGroup
 import javax.swing.JPanel
 import javax.swing.JRadioButton
+import javax.swing.Timer
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** What the tool window shows. */
@@ -38,15 +36,15 @@ enum class GridView(val label: String, val means: String) {
  * The large switch between the panes and the board, only there while the board is switched on. Its parts are radio buttons,
  * so the arrow keys and screen readers know them; a click does not take the focus from where the user is typing.
  */
-class ViewSwitch(private val parent: Disposable, private val moves: () -> Boolean, private val choose: (GridView) -> Unit) : JPanel(null) {
+class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView) -> Unit) : JPanel(null) {
     private val parts = GridView.entries.map(::Part)
     private val track = Track()
-    private val animator by lazy { JBAnimator(parent) }
     private var colours: BoardColours? = null
     private var view: GridView? = null
 
     /** Where the mark is: 0 is the first part, 2 the last. */
     private var mark = 0.0
+    private var movement: Timer? = null
 
     /** The parts are told what is shown, instead of being asked by the user. */
     private var telling = false
@@ -67,16 +65,23 @@ class ViewSwitch(private val parent: Disposable, private val moves: () -> Boolea
             toolTipText = if (roomForBoth) GridView.BOTH.means else "Too narrow for both. Make the tool window wider."
         }
         if (now == view) return
-        val from = mark
-        val way = now.ordinal - from
-        val first = view == null
+        val slides = view != null && moves() && isShowing
         view = now
-        animator.stop()
-        if (first || !moves() || !isShowing) return moveTo(now.ordinal.toDouble())
-        animator.animate(animation(DoubleConsumer { moveTo(from + way * it) }).apply {
-            duration = MOVE_TIME
-            easing = Easing.bezier(0.22, 1.0, 0.36, 1.0)
-        })
+        movement?.stop()
+        if (slides) slideTo(now.ordinal.toDouble()) else moveTo(now.ordinal.toDouble())
+    }
+
+    private fun slideTo(place: Double) {
+        val from = mark
+        val start = System.nanoTime()
+        movement = Timer(FRAME_TIME) {
+            val passed = ((System.nanoTime() - start) / 1e6 / MOVE_TIME).coerceAtMost(1.0)
+            moveTo(from + (place - from) * (1 - (1 - passed).pow(4)))
+            if (passed == 1.0) movement?.stop()
+        }.apply {
+            initialDelay = 0
+            start()
+        }
     }
 
     private fun moveTo(place: Double) {
@@ -176,7 +181,7 @@ class ViewSwitch(private val parent: Disposable, private val moves: () -> Boolea
             g2.drawString(text, x, (height - metrics.height) / 2 + metrics.ascent)
             if (isFocusOwner) {
                 g2.color = if (marked) colours.onAccent else colours.link
-                g2.stroke = BasicStroke(JBUI.scale(1.5f))
+                g2.stroke = BasicStroke(JBUIScale.scale(1.5f))
                 val inset = JBUI.scale(3)
                 g2.drawRoundRect(inset, inset, width - 2 * inset - 1, height - 2 * inset - 1, arc - inset, arc - inset)
             }
@@ -210,5 +215,6 @@ class ViewSwitch(private val parent: Disposable, private val moves: () -> Boolea
 
         /** In milliseconds. */
         const val MOVE_TIME = 260
+        const val FRAME_TIME = 8
     }
 }
