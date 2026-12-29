@@ -395,7 +395,8 @@ class ToggleAgentControlAction : DumbAwareToggleAction() {
         super.update(e)
         e.presentation.isEnabled = e.project != null
         // The button has no room for its state in words.
-        e.presentation.description = if (isSelected(e)) ON else OFF
+        val board = e.project?.let { BoardManager.getInstance(it).enabled } == true
+        e.presentation.description = (if (isSelected(e)) ON else OFF) + if (board) BOARD else ""
         // A menu shows a check mark, but only without an icon: it draws a box around the icon of a selected item, which
         // covers the start of the text.
         e.presentation.icon = when {
@@ -426,6 +427,7 @@ class ToggleAgentControlAction : DumbAwareToggleAction() {
         internal val INACTIVE_ICON = IconLoader.getIcon("/icons/agentControl.svg", ToggleAgentControlAction::class.java)
         private const val ON = "On: Claude and connected tools can start sessions in this project and follow their status"
         private const val OFF = "Off: only you can start sessions in this project"
+        private const val BOARD = ". The task board works either way"
     }
 }
 
@@ -440,7 +442,8 @@ class ParallelLimitGroup : ActionGroup(), DumbAware {
 
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) {
-        e.presentation.isEnabled = e.manager?.agentControl == true
+        val board = e.project?.let { BoardManager.getInstance(it).enabled } == true
+        e.presentation.isEnabled = board || e.manager?.agentControl == true
     }
 
     override fun getChildren(e: AnActionEvent?): Array<AnAction> = children

@@ -235,6 +235,14 @@ class BoardTest : BasePlatformTestCase() {
         assertFalse("there are no panes to see", host.showsPaneButtons || host.showsGridButtons)
     }
 
+    fun `test the board needs no agent control, but its agents have the limit`() {
+        val limit = ActionManager.getInstance().getAction("ClaudeGrid.ParallelLimit")
+        assertFalse(updated(limit).isEnabled)
+        board.enabled = true
+        assertTrue(updated(limit).isEnabled)
+        assertFalse(manager.agentControl)
+    }
+
     fun `test only web addresses are opened`() {
         val opened = mutableListOf<String>()
         ApplicationManager.getApplication().replaceService(BrowserLauncher::class.java, object : BrowserLauncher() {
