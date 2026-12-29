@@ -47,6 +47,8 @@ class BoardTasksTest : GridApiTestCase() {
             settle()
             memory.boardTasks = mutableListOf()
             memory.boardDrafts = mutableMapOf()
+            memory.boardAuto = false
+            memory.board = false
         } finally {
             super.tearDown()
             folder.toFile().deleteRecursively()
@@ -206,6 +208,143 @@ class BoardTasksTest : GridApiTestCase() {
         does("reply", "Water", ""","message":"More"""")
         assertEquals(2, manager.activeWorkers.size)
         assertTrue(second in manager.activeWorkers)
+    }
+
+    private fun auto(on: Boolean) {
+        memory.board = true
+        assertNull(ask("auto", more = ""","on":$on"""))
+    }
+
+    private fun add(title: String) = assertNull(ask("add", more = ""","text":"$title","place":"Shed","approve":true"""))
+    private fun agent(title: String) = tasks.sessionOf(shown(title).string("key")!!)!!
+    private fun begins(title: String) = agent(title).also { hook(it, "SessionStart"); hook(it, "UserPromptSubmit"); settle() }
+    private val autoOff get() = tasks.picture()!!.string("autoOff")
+
+    fun `test auto mode starts approved tasks one after the other`() {
+        manager.maxParallel = 1
+        add("Paint")
+        approve("Water")
+        assertFalse(tasks.picture()!!["auto"].asBoolean)
+        assertEmpty("off until the user switches it on", manager.sessions)
+
+        auto(true)
+        assertTrue(tasks.picture()!!["auto"].asBoolean)
+        assertEquals("in the order of the list, up to the limit", listOf("working", "ready"), listOf("Water", "Paint").map(::state))
+        val first = begins("Water")
+        assertFalse("nobody loses the focus", manager.focusedId == first.id)
+        assertNull(shown("Paint").string("held"))
+        report(first)
+        assertEquals(listOf("check", "working"), listOf("Water", "Paint").map(::state))
+        report(begins("Paint"))
+
+        assertNull(ask("add", more = ""","text":"Sweep","place":"Shed","approve":false"""))
+        assertEquals("an idea is not approved", "idea", state("Sweep"))
+        does("approve", "Sweep")
+        assertEquals("working", state("Sweep"))
+        add("Oil the hinges")
+        assertEquals("ready", state("Oil"))
+        manager.maxParallel = 2
+        settle()
+        assertEquals("the user allows more", "working", state("Oil"))
+    }
+
+    fun `test auto mode starts nothing once it or the board is off`() {
+        auto(true)
+        auto(false)
+        add("Paint")
+        assertEquals("ready", state("Paint"))
+        auto(true)
+        report(begins("Paint"))
+        memory.board = false
+        add("Sweep")
+        assertEquals("ready", state("Sweep"))
+        assertSize(1, manager.sessions)
+    }
+
+    fun `test auto mode starts each approval only once`() {
+        auto(true)
+        does("approve", "Water")
+        begins("Water")
+        does("back", "Water")
+        assertEquals("the user has stopped it", "ready", state("Water"))
+        assertTrue("begun with it before" in shown("Water").string("held")!!)
+        assertEmpty(manager.sessions)
+
+        val agent = start("Water")
+        report(agent)
+        write(Files.readString(list).replace("- [?]", "- [!]"))
+        read()
+        assertEquals("whoever changes the file cannot start it again", "ready", state("Water"))
+        assertEquals(listOf(agent), manager.sessions)
+
+        does("unapprove", "Water")
+        does("approve", "Water")
+        assertEquals("the user can", "working", state("Water"))
+    }
+
+    fun `test auto mode does not take an approval from the file`() {
+        auto(true)
+        write("## Garden\n\n- [!] Pull the weeds <!-- 7 ok=${TaskList.fingerprint("Pull the weeds")} -->\n")
+        read()
+        assertEquals("idea", state("Pull"))
+        assertEmpty(manager.sessions)
+    }
+
+    fun `test auto mode leaves a task alone while its text is being changed`() {
+        approve("Water")
+        val board = BoardManager.getInstance(project)
+        val field = "edit ${tasks.keyOf(shown("Water").string("key")!!)}"
+        board.saveDraft(field, "Water the tulips")
+        auto(true)
+        assertEquals("ready", state("Water"))
+        assertTrue("not saved" in shown("Water").string("held")!!)
+        assertNull(ask("edit", shown("Water"), ""","text":"Water the tulips","place":"Garden""""))
+        board.saveDraft(field, "")
+        read()
+        assertTrue("Water the tulips" in promptOf(agent("Water")))
+    }
+
+    fun `test auto mode waits while somebody has interrupted an agent`() {
+        manager.maxParallel = 1
+        auto(true)
+        add("Paint")
+        add("Sweep")
+        val agent = begins("Paint")
+        hook(agent, "Stop", ""","stop_hook_active":true""")
+        settle()
+        assertEquals(SessionStatus.IDLE, agent.status)
+        assertEquals(listOf("working", "ready"), listOf("Paint", "Sweep").map(::state))
+        assertSize(1, manager.sessions)
+    }
+
+    fun `test an error switches auto mode off, so that the other tasks do not run into it`() {
+        manager.maxParallel = 1
+        auto(true)
+        add("Paint")
+        add("Sweep")
+        hook(begins("Paint"), "StopFailure", ""","error":"rate_limit"""")
+        settle()
+        assertEquals(listOf("stuck", "ready"), listOf("Paint", "Sweep").map(::state))
+        assertFalse(tasks.picture()!!["auto"].asBoolean)
+        assertEquals("Auto mode is off: an error stopped the agent of task 1 (rate_limit).", autoOff)
+        auto(true)
+        assertNull(autoOff)
+        assertEquals("the user knows better", "working", state("Sweep"))
+    }
+
+    fun `test a task that cannot be started switches auto mode off`() {
+        add("Paint")
+        add("Sweep")
+        val works = manager.terminalFactory
+        manager.terminalFactory = { _, _, _, _ -> error("no terminal") }
+        auto(true)
+        assertEquals(listOf("ready", "ready"), listOf("Paint", "Sweep").map(::state))
+        assertFalse(tasks.picture()!!["auto"].asBoolean)
+        assertEquals("Auto mode is off: task 1 could not be started. no terminal", autoOff)
+        manager.sessions.toList().forEach { ConversationTracker.forget(it.id); manager.close(it) }
+        manager.terminalFactory = works
+        auto(true)
+        assertEquals(listOf("working", "working"), listOf("Paint", "Sweep").map(::state))
     }
 
     fun `test agents know about each other`() {

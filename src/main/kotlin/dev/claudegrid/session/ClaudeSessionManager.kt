@@ -75,7 +75,8 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
     /** Whether the panes of the last time are back. Before that, a session that is missing may only not be there yet. */
     val isRestored: Boolean get() = restored
-    private var projectClosing = false
+    var projectClosing = false
+        private set
 
     /** All open sessions in grid order, including minimized ones. */
     val sessions: List<ClaudeSession> get() = _sessions

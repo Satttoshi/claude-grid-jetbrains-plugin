@@ -65,6 +65,8 @@ A task goes through these steps, each with its next step as a button:
 3. **Working**: a click on the task brings its pane to the front. "Stop" ends the agent; its files stay as they are.
 4. **Waits for you**: the agent is done, has a question or is stuck. Questions are answered on the board, or in the pane if you prefer. What Claude wants to be allowed to do is decided in its pane. Accept the result, or send it back with what is missing: the same session goes on.
 
+With **Auto mode**, the switch at the top of the board, approved tasks start by themselves as soon as an agent is free, in the order of the list and up to the same limit. It is off until you switch it on, per project, and it goes on after a restart of the IDE once you open the tool window. The agents share the files of the project, so set the limit to 1 if they should work one after the other. Each approval starts one agent: a task that you stop or put back waits until you start it yourself. If a task cannot be started or an error stops an agent, for example a usage limit, auto mode switches itself off and the board says why.
+
 An accepted task moves to the archive and its pane is closed. While the board is not in sight, a notification tells you when something waits, and the icon of the tool window and the switch have a mark.
 
 | Key | On the board |

@@ -25,7 +25,7 @@ interface Patch { task: Task; state: Shown; at: number }
 interface Entry { task: Task; state: Shown }
 
 /** Until the list was read. */
-const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0 }, done: 0 };
+const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0 }, auto: false, done: 0 };
 
 function arrange(tasks: Task[], patches: Record<string, Patch>) {
   const entries: Entry[] = tasks.map((task) => ({ task, state: patches[task.key]?.state ?? task.state }));
@@ -175,7 +175,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
   useEffect(() => bridge.tell({ do: 'still', on: still }), [bridge, still]);
 
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto === true, skills, buttons, setButtons, mode, setMode, act, step, toggle, tell: bridge.tell, ask: bridge.ask, ...drafts }),
+    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, tell: bridge.tell, ask: bridge.ask, ...drafts }),
     [state.places, state.tasks, state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, bridge, drafts],
   );
 
@@ -217,6 +217,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
         onBlur={(event) => { if (!event.relatedTarget) setWhere(null); }}
       >
         <Bar state={state} setAuto={(on) => bridge.ask({ do: 'auto', on })} />
+        {state.autoOff && <p className="problem" role="alert">{state.autoOff}</p>}
         {state.problem && <p className="problem" role="alert">{state.problem}</p>}
         <Composer bridge={bridge} />
         <div className="list">
@@ -253,12 +254,10 @@ function Bar({ state, setAuto }: { state: BoardState; setAuto: (on: boolean) => 
   if (!limit) return <header className="bar" />;
   return (
     <header className="bar">
-      {state.auto !== undefined && (
-        <label {...tip('Auto mode', 'Approved tasks start by themselves as soon as an agent is free.')}>
-          <input type="checkbox" role="switch" checked={state.auto} onChange={(event) => setAuto(event.target.checked)} />
-          Auto mode
-        </label>
-      )}
+      <label {...tip('Auto mode', 'Approved tasks start by themselves as soon as an agent is free.')}>
+        <input type="checkbox" role="switch" checked={state.auto} onChange={(event) => setAuto(event.target.checked)} />
+        Auto mode
+      </label>
       <span
         className="agents"
         {...tip('Agents', 'Each dot is an agent that can work at the same time. A filled one is at work. How many there are is set in the ⋮ menu above, under “Sessions Agents Can Run at Once”.')}

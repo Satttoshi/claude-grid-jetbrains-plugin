@@ -33,7 +33,7 @@ export function Row({ task, state, open, trouble, point }: {
     >
       <div className="head">
         <Glyph state={state} name={NAMES[state]} means={
-          state === 'ready' && auto ? 'It starts by itself as soon as an agent is free.'
+          state === 'ready' && auto ? task.held ?? 'It starts by itself as soon as an agent is free.'
             : inPane ? `The agent ${task.permission ? 'asks to be allowed something' : 'has a question'}. You ${task.permission ? 'decide that' : 'answer it'} in its pane.` : MEANS[state]
         } />
         <button type="button" className="title" aria-expanded={open} onClick={() => toggle(task.key)}>
@@ -75,7 +75,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
       )}
       {state === 'ready' && (
         <>
-          <p className="quiet">{auto ? 'Starts by itself as soon as an agent is free.' : 'Waits until you start it.'}</p>
+          <p className="quiet">{auto ? task.held ?? 'Starts by itself as soon as an agent is free.' : 'Waits until you start it.'}</p>
           <Buttons>
             <Button onClick={() => setMode('edit')}>Edit</Button>
             <Button onClick={() => act({ do: 'unapprove', key }, 'idea')}>Back to the ideas</Button>

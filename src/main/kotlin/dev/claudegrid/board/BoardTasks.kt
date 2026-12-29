@@ -51,6 +51,7 @@ import kotlin.math.min
 class BoardTasks(private val project: Project) : Disposable {
     private val manager get() = ClaudeSessionManager.getInstance(project)
     private val memory get() = ClaudeGridState.getInstance(project).state
+    private val board get() = BoardManager.getInstance(project)
     private val worker = AppExecutorUtil.createBoundedApplicationPoolExecutor("Claude Grid Board", 1)
 
     /** Replaced in tests. */
@@ -75,7 +76,10 @@ class BoardTasks(private val project: Project) : Disposable {
         connection.subscribe(ClaudeGridListener.TOPIC, object : ClaudeGridListener {
             override fun structureChanged() = sessionsChanged()
             override fun sessionUpdated(session: ClaudeSession) = sessionsChanged()
-            override fun maxParallelChanged() = publish()
+            override fun maxParallelChanged() {
+                publish()
+                if (board.auto) refresh()
+            }
         })
         connection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
             override fun after(events: List<VFileEvent>) {
@@ -95,13 +99,14 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private val refreshing = AtomicBoolean()
 
-    /** Reads the list again and notes what the agents have done since. */
+    /** Reads the list again, notes what the agents have done since and, in auto mode, starts what is next. */
     fun refresh() {
         // One that waits already will see everything there is.
         if (refreshing.compareAndSet(false, true)) inTurn {
             refreshing.set(false)
             read()
             follow()
+            startByItself()
         }
     }
 
@@ -183,7 +188,7 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private fun forget(task: ListedTask) {
         memory.boardTasks = memory.boardTasks.filterTo(mutableListOf()) { it.key != task.number?.toString() }
-        BoardManager.getInstance(project).forgetDrafts(task.key)
+        board.forgetDrafts(task.key)
     }
 
     /** An approval in the file alone does not count: a repository must not be able to start an agent. */
@@ -288,6 +293,10 @@ class BoardTasks(private val project: Project) : Disposable {
                 val state = verdict(agent) ?: return@mapNotNull null
                 val report = agent.report?.takeIf { state != TaskState.WORKING && it.at > remembered.noted }
                 val stopped = state == TaskState.STUCK && task.state == TaskState.WORKING && agent.report == null
+                // Usually a limit or the connection, so the next one would not get any further.
+                if (stopped && agent.session?.status == SessionStatus.ERROR) {
+                    stopAuto("an error stopped the agent of task ${task.number} (${agent.session.statusDetail}).")
+                }
                 val note = when {
                     report != null -> "${report.outcome.name.lowercase()}: ${BoardPrompts.short(report.summary)}"
                     stopped -> "stopped: ${whyStopped(agent)}"
@@ -318,6 +327,64 @@ class BoardTasks(private val project: Project) : Disposable {
             nextLook.set(Long.MAX_VALUE)
             if (!project.isDisposed) refresh()
         }, at - System.currentTimeMillis() + 50, TimeUnit.MILLISECONDS)
+    }
+
+    // --- Auto mode ---
+
+    /** Why auto mode was switched off without the user, until they switch it again. On the EDT. */
+    private var whyAutoOff: String? = null
+
+    /** The task auto mode starts next, or null if there is none or no agent is free. On the EDT. */
+    private fun next(list: TaskList): ListedTask? {
+        // Without the panes nobody knows yet which agents are at work.
+        if (!board.enabled || !board.auto || !manager.isRestored || manager.projectClosing) return null
+        // Somebody who has interrupted an agent is about to say something, and it goes on.
+        val interrupted = manager.sessions.count { it.owner == BOARD_OWNER && it.status == SessionStatus.IDLE && settlesAt(it) != null }
+        if (manager.freeWorkers <= interrupted) return null
+        return list.tasks.find { approvedHere(it) && whyHeld(it) == null }
+    }
+
+    /**
+     * Why auto mode leaves an approved [task] to the user. Each approval starts one agent: a task that was stopped or put
+     * back would begin again at once, and a changed marker in the file could start it over and over.
+     */
+    private fun whyHeld(task: ListedTask): String? = when {
+        remembered(task)?.started == task.fingerprint -> "An agent has begun with it before, so it waits until you start it."
+        board.isEditing(task.key) -> "You have changed its text but not saved it, so it waits for you."
+        else -> null
+    }
+
+    /** Starts approved tasks while auto mode is on and an agent is free. On the thread of the board. */
+    private fun startByItself() {
+        while (true) {
+            val list = known?.takeIf { it.problem == null }?.list ?: return
+            val wanted = onEdt { next(list) } ?: return
+            try {
+                var taken: ListedTask? = null
+                // The file may have changed since it was read.
+                change { now ->
+                    val task = onEdt { next(now) } ?: return@change now
+                    taken = task
+                    now.replace(task, task.copy(state = TaskState.WORKING))
+                }
+                val task = taken ?: return
+                startAgent(task, task)
+            } catch (e: ProcessCanceledException) {
+                throw e
+            } catch (e: Exception) {
+                if (worker.isShutdown) return
+                if (e !is BoardProblem) LOG.warn("The board could not start a task by itself", e)
+                onEdt { stopAuto("task ${wanted.number} could not be started. ${e.message ?: e.javaClass.simpleName}") }
+            }
+            onEdt { publish() }
+        }
+    }
+
+    /** Whatever went wrong would go wrong with every other approved task as well. On the EDT. */
+    private fun stopAuto(why: String) {
+        if (!board.auto) return
+        board.auto = false
+        whyAutoOff = "Auto mode is off: $why"
     }
 
     // --- Changing the list. On the thread of the board. ---
@@ -386,6 +453,7 @@ class BoardTasks(private val project: Project) : Disposable {
         onEdt {
             publish()
             done(refusal)
+            if (board.auto) refresh()
         }
     }
 
@@ -418,6 +486,10 @@ class BoardTasks(private val project: Project) : Disposable {
             "back" -> putBack(ask)
             "reply" -> reply(ask, word("message"))
             "answer" -> answer(ask)
+            "auto" -> onEdt {
+                board.auto = ask["on"]?.asBoolean == true
+                whyAutoOff = null
+            }
             "addPlace" -> change { it.addPlace(word("name")) }
             "removePlace" -> change { list ->
                 val place = placeIn(list, word("name"))
@@ -462,7 +534,12 @@ class BoardTasks(private val project: Project) : Disposable {
             approved = task.approve(task.number ?: nextNumber(list))
             list.replace(task, approved)
         }
-        onEdt { remember(approved) { this.approved = approved.fingerprint } }
+        onEdt {
+            remember(approved) {
+                this.approved = approved.fingerprint
+                started = null
+            }
+        }
     }
 
     private fun checkFree(what: String) = onEdt {
@@ -604,6 +681,8 @@ class BoardTasks(private val project: Project) : Disposable {
                 addProperty("active", manager.activeWorkers.size)
                 addProperty("limit", manager.maxParallel)
             })
+            addProperty("auto", board.auto)
+            whyAutoOff?.let { addProperty("autoOff", it) }
             addProperty("done", known.done)
             known.problem?.let { addProperty("problem", it) }
         }
@@ -625,7 +704,7 @@ class BoardTasks(private val project: Project) : Disposable {
                 task.state == TaskState.READY || task.changed -> "It is approved in the list, but not by you on this computer."
                 else -> null
             }?.let { addProperty("hint", it) }
-            Shown.READY -> Unit
+            Shown.READY -> if (board.auto) whyHeld(task)?.let { addProperty("held", it) }
             Shown.WORKING, Shown.ASK -> {
                 remembered(task)?.since?.takeIf { it > 0 }?.let { addProperty("since", it) }
                 val questions = session?.question?.get("questions") as? JsonArray

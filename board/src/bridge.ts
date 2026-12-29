@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 2;
+export const VERSION = 3;
 
 /** `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. */
 export type TaskState = 'idea' | 'ready' | 'working' | 'ask' | 'check' | 'stuck';
@@ -32,6 +32,8 @@ export interface Task {
   permission?: string;
   /** Why it has to be approved again. */
   hint?: string;
+  /** Why auto mode does not start it, although it is approved. */
+  held?: string;
   /** When the agent has started, in milliseconds. */
   since?: number;
   /** It has a pane, open or in the dock. */
@@ -51,8 +53,10 @@ export interface BoardState {
   tasks: Task[];
   places: Place[];
   agents: { active: number; limit: number };
-  /** Missing as long as the plugin cannot start tasks by itself. */
-  auto?: boolean;
+  /** Approved tasks start by themselves. */
+  auto: boolean;
+  /** Why the plugin has switched that off. */
+  autoOff?: string;
   done: number;
   /** Why the list or the settings of the project cannot be used. */
   problem?: string;

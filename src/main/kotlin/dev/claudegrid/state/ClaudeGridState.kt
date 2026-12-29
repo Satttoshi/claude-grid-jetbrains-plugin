@@ -62,6 +62,8 @@ class GridState : BaseState() {
     var boardShown by property(true)
     /** When it is shown, the board has the whole tool window instead of the place beside the panes. */
     var boardAlone by property(false)
+    /** Approved tasks start by themselves. */
+    var boardAuto by property(false)
     /** In unscaled pixels. */
     var boardWidth by property(ClaudeGridState.DEFAULT_BOARD_WIDTH)
     /** The key of the task that is open on the board. */
@@ -80,7 +82,10 @@ class BoardTaskState : BaseState() {
     var key by string()
     /** The fingerprint of the text the user has approved. */
     var approved by string()
-    /** The session that works or has worked on it, with the fingerprint of the text it was given. */
+    /**
+     * The session that works or has worked on it, with the fingerprint of the text it was given. That one stays when the task
+     * is put back: auto mode starts each approval only once.
+     */
     var session by string()
     var started by string()
     /** When it was started or sent back the last time. */

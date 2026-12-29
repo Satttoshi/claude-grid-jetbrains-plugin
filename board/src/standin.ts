@@ -66,7 +66,7 @@ export function standIn(): Bridge {
       ...['Sensors', 'Website', 'Docs'].map((name) => ({ name, note: '', seen: '' })),
     ],
     agents: { active: 0, limit: 3 }, done: wanted.has('empty') ? 0 : 12,
-    ...(wanted.has('auto') && { auto: false }), ...(wanted.has('rare') && { problem: '.claude-grid/board.json cannot be used: elsewhere.md is not in the project.' }),
+    auto: wanted.has('auto'), ...(wanted.has('rare') && { autoOff: 'Auto mode is off: an error stopped the agent of task 32 (rate_limit).', problem: '.claude-grid/board.json cannot be used: elsewhere.md is not in the project.' }),
   };
   const ears = new Set<(message: FromPlugin) => void>();
   const steps = new Map<string, number>();
@@ -82,7 +82,7 @@ export function standIn(): Bridge {
   };
 
   const change = (ask: Ask): string | null => {
-    if (ask.do === 'auto') { state.auto = ask.on; return null; }
+    if (ask.do === 'auto') { state.auto = ask.on; delete state.autoOff; return null; }
     if (ask.do === 'add') {
       const first = state.tasks.findIndex((task) => task.state === 'idea');
       const task: Task = { seen: '', key: `t${next}`, number: ask.approve ? next : null, place: ask.place, state: ask.approve ? 'ready' : 'idea', text: ask.text };
@@ -111,7 +111,7 @@ export function standIn(): Bridge {
     const task = state.tasks.find((one) => one.key === ask.key);
     if (!task) return 'This task is no longer in the list.';
     switch (ask.do) {
-      case 'approve': task.state = 'ready'; task.number ??= Number(task.key.slice(1)); return null;
+      case 'approve': task.state = 'ready'; delete task.held; task.number ??= Number(task.key.slice(1)); return null;
       case 'unapprove': task.state = 'idea'; return null;
       case 'edit': task.text = ask.text; task.place = ask.place; return null;
       case 'remove': state.tasks = state.tasks.filter((one) => one !== task); return null;
@@ -120,7 +120,7 @@ export function standIn(): Bridge {
         start(task);
         return null;
       case 'accept': state.tasks = state.tasks.filter((one) => one !== task); state.done++; return null;
-      case 'back': Object.assign(task, { state: 'ready', said: undefined, questions: undefined, since: undefined, pane: false }); return null;
+      case 'back': Object.assign(task, { state: 'ready', held: 'An agent has begun with it before, so it waits until you start it.', said: undefined, questions: undefined, since: undefined, pane: false }); return null;
       case 'reply':
       case 'answer':
         if (task.state !== 'ask' && busy() >= 3) return 'All 3 agents are busy. Send it when one of them is done.';
@@ -143,7 +143,7 @@ export function standIn(): Bridge {
         changed = true;
       }
     }
-    const waiting = state.tasks.find((task) => task.state === 'ready');
+    const waiting = state.tasks.find((task) => task.state === 'ready' && !task.held);
     if (state.auto && waiting && busy() < 3) { start(waiting); changed = true; }
     if (changed) publish();
   };

@@ -45,6 +45,16 @@ class BoardManager(private val project: Project) {
             changed()
         }
 
+    /**
+     * Auto mode: approved tasks start by themselves as soon as an agent is free. [BoardTasks] switches it, since something
+     * may have to start then.
+     */
+    var auto: Boolean
+        get() = state.boardAuto
+        set(value) {
+            state.boardAuto = value
+        }
+
     /** The user does not want anything to move. Known once the page has asked the system; until then nothing moves either. */
     var still = true
 
@@ -68,6 +78,9 @@ class BoardManager(private val project: Project) {
     fun saveDraft(field: String, text: String) {
         state.boardDrafts = HashMap(state.boardDrafts).also { if (text.isEmpty()) it.remove(field) else it[field] = text }
     }
+
+    /** The user has changed the text of the task with this [key], but not saved it yet. */
+    fun isEditing(key: String): Boolean = "edit $key" in drafts
 
     /** Throws away what was typed for the task with this [key]. */
     fun forgetDrafts(key: String) {

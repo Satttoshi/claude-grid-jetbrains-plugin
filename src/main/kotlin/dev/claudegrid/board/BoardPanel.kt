@@ -157,7 +157,11 @@ class BoardPanel(
                 // The name of the field, and of the task it belongs to.
                 val (field, task) = (word("name") ?: return).split(' ', limit = 2).let { it[0] to it.getOrNull(1)?.split(' ', limit = 2) }
                 val key = task?.let { listOf(tasks.keyOf(it[0])) + it.drop(1) }.orEmpty()
-                board.saveDraft((listOf(field) + key).joinToString(" "), word("text").orEmpty())
+                val name = (listOf(field) + key).joinToString(" ")
+                val before = name in board.drafts
+                board.saveDraft(name, word("text").orEmpty())
+                // Auto mode leaves a task alone while its text is being changed.
+                if (board.auto && (name in board.drafts) != before) tasks.refresh()
             }
             "point" -> publisher.sessionPointedAt(word("key")?.let(tasks::sessionOf))
             "show" -> tasks.sessionOf(word("key") ?: return)?.let { showPane(it, message["focus"]?.asBoolean == true) }
