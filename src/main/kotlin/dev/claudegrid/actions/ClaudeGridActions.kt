@@ -12,7 +12,6 @@ import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.Separator
-import com.intellij.openapi.actionSystem.Toggleable
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.ide.CopyPasteManager
@@ -73,12 +72,13 @@ class NewSessionAction : ClaudeGridAction() {
     }
 }
 
-/** Acts on the pane that has the focus. While the board has it that is none, so the shortcut must not hit a pane by surprise. */
+/** Acts on the pane that has the focus. While the board has it or hides the panes that is none, and nothing must hit a pane by surprise. */
 abstract class FocusedPaneAction : ClaudeGridAction() {
     override fun update(e: AnActionEvent) {
         super.update(e)
         val at = e.getData(PlatformCoreDataKeys.CONTEXT_COMPONENT)
-        if (at != null && SwingUtilities.getAncestorOfClass(BoardPanel::class.java, at) != null) e.presentation.isEnabled = false
+        val onBoard = at != null && SwingUtilities.getAncestorOfClass(BoardPanel::class.java, at) != null
+        if (onBoard || e.project?.let { ClaudeGridToolWindowFactory.host(it) }?.gridVisible == false) e.presentation.isEnabled = false
     }
 }
 
@@ -488,25 +488,19 @@ class EnableBoardAction : DumbAwareToggleAction() {
     }
 }
 
-/**
- * The button shows and hides the board. The shortcut works like those of the IDE's tool windows: it also goes to the board
- * if that is visible but does not have the focus, and back to the pane when it hides it.
- */
+/** Only a shortcut; for the mouse there is the switch above the panes. See [dev.claudegrid.ui.GridWithBoard.toggleBoard]. */
 class ToggleBoardAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) {
         val project = e.project
         e.presentation.isEnabledAndVisible = project != null && BoardManager.getInstance(project).enabled
-        val visible = project?.let { ClaudeGridToolWindowFactory.host(it) }?.boardVisible == true
-        e.presentation.text = if (visible) "Hide Task Board" else "Show Task Board"
-        Toggleable.setSelected(e.presentation, visible)
     }
 
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
         val host = ClaudeGridToolWindowFactory.host(project)
         if (host != null && host.isShowing) {
-            host.toggleBoard(byKey = !e.isFromActionToolbar)
+            host.toggleBoard()
         } else {
             ClaudeGridToolWindowFactory.show(project) { ClaudeGridToolWindowFactory.host(project)?.showBoard(focus = true) }
         }

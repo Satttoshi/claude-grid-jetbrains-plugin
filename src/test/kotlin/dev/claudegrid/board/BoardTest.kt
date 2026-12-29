@@ -11,7 +11,10 @@ import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.FakeTerminal
 import dev.claudegrid.state.ClaudeGridState
 import dev.claudegrid.ui.GridPanel
+import dev.claudegrid.ui.GridView
+import dev.claudegrid.ui.ViewSwitch
 import dev.claudegrid.ui.GridWithBoard
+import javax.swing.JRadioButton
 
 /** The board beside the panes. */
 class BoardTest : BasePlatformTestCase() {
@@ -20,6 +23,8 @@ class BoardTest : BasePlatformTestCase() {
     private lateinit var browsers: FakeBrowsers
 
     private val grid get() = UIUtil.findComponentOfType(host, GridPanel::class.java)!!
+    private val switch get() = UIUtil.findComponentOfType(host, ViewSwitch::class.java)!!
+    private fun part(view: GridView) = UIUtil.findComponentsOfType(switch, JRadioButton::class.java)[view.ordinal]
     private val host by lazy { GridWithBoard.create(project, testRootDisposable) }
 
     override fun setUp() {
@@ -32,7 +37,7 @@ class BoardTest : BasePlatformTestCase() {
 
     override fun tearDown() {
         try {
-            ClaudeGridState.getInstance(project).state.apply { board = false; boardShown = true; boardOpen = null; boardDrafts = mutableMapOf(); boardWidth = 400 }
+            ClaudeGridState.getInstance(project).state.apply { board = false; boardShown = true; boardOpen = null; boardDrafts = mutableMapOf(); boardWidth = 400; boardAlone = false; boardButtons = mutableListOf() }
             manager.sessions.toList().forEach { ConversationTracker.forget(it.id); manager.close(it) }
             manager.clearClosed()
         } finally {
@@ -55,6 +60,8 @@ class BoardTest : BasePlatformTestCase() {
         assertFalse(board.enabled)
         assertFalse(host.boardVisible)
         assertEquals(1200, grid.width)
+        assertFalse(switch.isVisible)
+        assertEquals(0, grid.y)
         assertEmpty(browsers.made)
 
         board.enabled = true
@@ -62,6 +69,8 @@ class BoardTest : BasePlatformTestCase() {
         assertTrue(host.boardVisible)
         assertSize(1, browsers.made)
         assertEquals(1200 - 400 - 6, grid.width)
+        assertTrue(switch.isVisible)
+        assertEquals(switch.height, grid.y)
 
         board.enabled = false
         host.doLayout()
@@ -73,10 +82,10 @@ class BoardTest : BasePlatformTestCase() {
     fun `test a hidden board keeps its page and starts no second one`() {
         board.enabled = true
         size(1200)
-        host.toggleBoard(byKey = false)
+        host.show(GridView.PANES)
         assertFalse(host.boardVisible)
         assertFalse(board.shown)
-        host.toggleBoard(byKey = false)
+        host.show(GridView.BOTH)
         assertTrue(host.boardVisible)
         assertFalse(browsers.made.single().disposed)
     }
@@ -88,18 +97,76 @@ class BoardTest : BasePlatformTestCase() {
         assertEmpty(browsers.made)
     }
 
-    fun `test in a narrow window the button switches between panes and board`() {
+    fun `test the switch shows the panes, the board or both`() {
+        val session = manager.createSession()
+        board.enabled = true
+        size(1200)
+        assertEquals(GridView.BOTH, host.view)
+        assertTrue(part(GridView.BOTH).isSelected)
+
+        part(GridView.BOARD).doClick()
+        assertEquals(GridView.BOARD, host.view)
+        assertFalse(grid.isVisible)
+        host.doLayout()
+        assertEquals(1200, browsers.made.single().component.parent.width)
+        assertFalse((session.terminal as FakeTerminal).disposed)
+
+        part(GridView.PANES).doClick()
+        assertEquals(GridView.PANES, host.view)
+        host.toggleBoard()
+        assertEquals("the shortcut brings back what was there", GridView.BOARD, host.view)
+
+        part(GridView.BOTH).doClick()
+        assertEquals(GridView.BOTH, host.view)
+        host.show(GridView.PANES)
+        assertTrue("the switch follows", part(GridView.PANES).isSelected)
+        host.toggleBoard()
+        assertEquals(GridView.BOTH, host.view)
+    }
+
+    fun `test a pane that is asked for comes back from behind the board`() {
+        manager.createSession()
+        board.enabled = true
+        size(1200)
+        host.show(GridView.BOARD)
+        manager.createSession()
+        assertEquals(GridView.PANES, host.view)
+    }
+
+    fun `test a board that is switched off gives the room back to the panes`() {
+        board.enabled = true
+        size(1200)
+        host.show(GridView.BOARD)
+        board.enabled = false
+        assertTrue(grid.isVisible)
+        assertFalse(switch.isVisible)
+    }
+
+    fun `test a board alone stays in front when the window gets narrow and wide again`() {
+        board.enabled = true
+        size(1200)
+        host.show(GridView.BOARD)
+        size(500)
+        assertEquals(GridView.BOARD, host.view)
+        host.show(GridView.PANES)
+        assertEquals(GridView.PANES, host.view)
+        size(1200)
+        assertEquals("whoever is typing in a pane keeps it", GridView.PANES, host.view)
+    }
+
+    fun `test in a narrow window the switch chooses between panes and board`() {
         val session = manager.createSession()
         board.enabled = true
         size(1200)
         size(500)
         assertFalse("the panes stay in front", host.boardVisible)
         assertTrue(grid.isVisible)
+        assertFalse("there is no room for both", part(GridView.BOTH).isEnabled)
 
-        host.toggleBoard(byKey = false)
+        part(GridView.BOARD).doClick()
         assertTrue(host.boardVisible)
         assertFalse(grid.isVisible)
-        host.toggleBoard(byKey = false)
+        part(GridView.PANES).doClick()
         assertFalse(host.boardVisible)
         assertTrue(grid.isVisible)
         assertFalse((session.terminal as FakeTerminal).disposed)
@@ -142,6 +209,17 @@ class BoardTest : BasePlatformTestCase() {
 
         browsers.made.last().say("""{"version":1,"do":"draft","name":"idea","text":""}""")
         assertEmpty(board.drafts.entries)
+    }
+
+    fun `test the user's own buttons are kept`() {
+        board.enabled = true
+        size(1200)
+        browsers.made.single().say("""{"version":1,"do":"buttons","buttons":[{"id":"b1","name":"Submit","prompt":"/submit"}]}""")
+        assertEquals(listOf(OwnButton("b1", "Submit", "/submit")), board.buttons)
+
+        board.enabled = false
+        board.enabled = true
+        assertTrue(browsers.made.last().page.contains(""""buttons":[{"id":"b1","name":"Submit","prompt":"/submit"}]"""))
     }
 
     fun `test the page hears nothing before it is ready, then how it looks and whether it is seen`() {

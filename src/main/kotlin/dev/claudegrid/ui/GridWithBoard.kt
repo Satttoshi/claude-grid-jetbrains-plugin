@@ -25,12 +25,14 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * The panes with the board to their right. The board keeps its width and the panes get the rest; where there is no room for
- * both, one of them is in front. The grid is never moved to another parent for this, only hidden, so the terminals stay.
+ * The panes and the board to their right, or only one of them; the [ViewSwitch] above them chooses. The board keeps its
+ * width and the panes get the rest; where there is no room for both, one of them is in front. The grid is never moved to
+ * another parent for this, only hidden, so the terminals stay.
  */
 class GridWithBoard(private val project: Project, private val grid: GridPanel) : JPanel(null), Disposable {
     private val board = BoardManager.getInstance(project)
     private val divider = Divider()
+    private val switch = ViewSwitch(this, { !board.still }, ::show)
     private var panel: BoardPanel? = null
 
     /** Only counts while the window is narrow. */
@@ -38,18 +40,21 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
     private var narrow = false
 
     val boardVisible: Boolean get() = panel?.isVisible == true
+    val gridVisible: Boolean get() = grid.isVisible
+    val view: GridView get() = if (!boardVisible) GridView.PANES else if (gridVisible) GridView.BOTH else GridView.BOARD
 
     init {
+        add(switch)
         add(grid)
         add(divider)
         project.messageBus.connect(this).subscribe(ClaudeGridListener.TOPIC, object : ClaudeGridListener {
             override fun boardChanged() {
                 arrange()
-                // Otherwise its button follows only after a moment.
+                // Otherwise the buttons for the panes follow only after a moment.
                 ActivityTracker.getInstance().inc()
             }
             override fun focusRequested(session: ClaudeSession) {
-                if (narrow && boardInFront) focusPane()
+                if (!gridVisible) focusPane()
             }
         })
         arrange()
@@ -58,18 +63,31 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
     fun preferredFocusTarget(): JComponent =
         (if (grid.isVisible) grid.preferredFocusTarget() else panel?.focusTarget) ?: grid
 
-    /** See [dev.claudegrid.actions.ToggleBoardAction]. */
-    fun toggleBoard(byKey: Boolean) {
-        val focused = panel?.hasFocus == true
+    /** Like the shortcuts of the IDE's tool windows: show the board, go to it, or hide it and go back to the pane. */
+    fun toggleBoard() {
         when {
-            !boardVisible -> showBoard(focus = byKey)
-            byKey && !focused -> panel?.focusPage()
-            else -> {
-                if (narrow) boardInFront = false else board.shown = false
-                arrange()
-                if (focused) focusPane()
-            }
+            !boardVisible -> showBoard(focus = true)
+            panel?.hasFocus != true -> panel?.focusPage()
+            else -> show(GridView.PANES)
         }
+    }
+
+    fun show(view: GridView) {
+        if (view != GridView.PANES) {
+            // Where only one of them fits, the choice between them says nothing about a wider window.
+            if (!narrow) board.alone = view == GridView.BOARD
+            return showBoard(focus = false)
+        }
+        val focused = panel?.hasFocus == true
+        if (!narrow) board.shown = false
+        showGrid()
+        if (focused) focusPane()
+    }
+
+    private fun showGrid() {
+        boardInFront = false
+        if (board.alone) board.shown = false
+        arrange()
     }
 
     /** With [focus] off it only takes the focus if it hides the pane that has it. */
@@ -87,8 +105,7 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         if (target == null && FileEditorManager.getInstance(project).hasOpenFiles()) {
             return ToolWindowManager.getInstance(project).activateEditorComponent()
         }
-        boardInFront = false
-        arrange()
+        showGrid()
         IdeFocusManager.getInstance(project).requestFocus(target ?: grid, true)
     }
 
@@ -103,7 +120,7 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         val wasNarrow = narrow
         narrow = tooNarrow()
         // Whoever is typing somewhere stays there when the window gets too small for both.
-        if (narrow && !wasNarrow && grid.isVisible) boardInFront = boardInFront && !boardVisible || panel?.hasFocus == true
+        if (narrow && !wasNarrow) boardInFront = board.alone || boardInFront && !boardVisible || panel?.hasFocus == true
 
         val showBoard = board.enabled && board.shown && (!narrow || boardInFront)
         if (showBoard && panel == null) {
@@ -113,9 +130,11 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
             }
         }
         panel?.isVisible = showBoard
-        divider.isVisible = showBoard && !narrow
-        grid.isVisible = !(showBoard && narrow)
+        grid.isVisible = !(showBoard && (narrow || board.alone))
+        divider.isVisible = showBoard && gridVisible
         if (!board.enabled) dropBoard()
+        switch.isVisible = board.enabled
+        switch.tell(view, roomForBoth = !narrow)
         revalidate()
         repaint()
     }
@@ -136,9 +155,12 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         if (width > 0 && narrow != tooNarrow()) arrange()
         val boardWidth = if (divider.isVisible) boardWidth() else 0
         val gap = if (divider.isVisible) JBUI.scale(DIVIDER) else 0
-        grid.setBounds(0, 0, width - boardWidth - gap, height)
-        divider.setBounds(width - boardWidth - gap, 0, gap, height)
-        if (divider.isVisible) panel?.setBounds(width - boardWidth, 0, boardWidth, height) else panel?.setBounds(0, 0, width, height)
+        val top = if (switch.isVisible) switch.preferredSize.height else 0
+        val below = height - top
+        switch.setBounds(0, 0, width, top)
+        grid.setBounds(0, top, width - boardWidth - gap, below)
+        divider.setBounds(width - boardWidth - gap, top, gap, below)
+        if (divider.isVisible) panel?.setBounds(width - boardWidth, top, boardWidth, below) else panel?.setBounds(0, top, width, below)
     }
 
     private fun boardWidth() = JBUI.scale(board.width).coerceIn(JBUI.scale(MIN_BOARD), widest())

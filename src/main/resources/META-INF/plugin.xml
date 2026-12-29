@@ -137,8 +137,7 @@
                 text="Task Board"
                 description="A board beside the panes: write down ideas, approve them, and follow the agents that work on them"/>
         <action id="ClaudeGrid.ToggleBoard" class="dev.claudegrid.actions.ToggleBoardAction"
-                text="Show Task Board" description="Show or hide the board beside the panes"
-                icon="/icons/board.svg">
+                text="Show or Hide Task Board" description="Go to the task board, or back to the panes">
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift B"/>
         </action>
         <group id="ClaudeGrid.AgentMenu">
@@ -175,7 +174,6 @@
             <reference ref="ClaudeGrid.FocusNext"/>
             <separator/>
             <reference ref="ClaudeGrid.ToggleAgentControl"/>
-            <reference ref="ClaudeGrid.ToggleBoard"/>
         </group>
     </actions>
 </idea-plugin>
