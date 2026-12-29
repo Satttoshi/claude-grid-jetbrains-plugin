@@ -1,0 +1,118 @@
+// What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
+// unnoticed on the other side (dev.claudegrid.board.BoardPage).
+
+export const VERSION = 1;
+
+/** `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. */
+export type TaskState = 'idea' | 'ready' | 'working' | 'ask' | 'check' | 'stuck';
+
+export interface Question {
+  question: string;
+  options: { label: string; description?: string }[];
+  multiSelect?: boolean;
+}
+
+export interface Task {
+  key: string;
+  number: number | null;
+  /** The category. */
+  place: string;
+  state: TaskState;
+  /** The first line is the title. */
+  text: string;
+  /** What the agent has reported, or why it cannot go on. */
+  said?: string;
+  questions?: Question[];
+  /** What it wants to be allowed to do. That is decided in its pane. */
+  permission?: string;
+  /** When the agent has started, in milliseconds. */
+  since?: number;
+  /** It has a pane, open or in the dock. */
+  pane?: boolean;
+}
+
+export interface BoardState {
+  tasks: Task[];
+  places: string[];
+  agents: { active: number; limit: number };
+  auto: boolean;
+  done: number;
+}
+
+export const COLOURS = ['ground', 'panel', 'line', 'text', 'quiet', 'accent', 'on-accent', 'link', 'good', 'bad', 'hover'] as const;
+
+/** The theme of the IDE. */
+export interface Look {
+  dark: boolean;
+  colours: Record<(typeof COLOURS)[number], string>;
+  font: string;
+  mono: string;
+  size: number;
+  /** The user does not want anything to move. */
+  still: boolean;
+}
+
+/** What the page needs before it draws anything, so that its first picture is the right one. */
+export interface First {
+  look: Look;
+  state: BoardState;
+  /** Texts somebody was typing, by the name of their field. */
+  drafts: Record<string, string>;
+  open: string | null;
+}
+
+/** Changes something; the plugin may refuse. */
+export type Ask =
+  | { do: 'add'; text: string; place: string; approve: boolean }
+  | { do: 'edit'; key: string; text: string; place: string }
+  | { do: 'approve' | 'unapprove' | 'remove' | 'start' | 'accept' | 'back'; key: string }
+  | { do: 'reply'; key: string; message: string }
+  | { do: 'answer'; key: string; answers: Record<string, string> }
+  | { do: 'auto'; on: boolean };
+
+/** Needs no answer. */
+export type Tell =
+  /** The page is drawn and hears what the plugin says. */
+  | { do: 'ready' }
+  /** The pointer is on this task, or it is chosen with the keys: its pane lights up. */
+  | { do: 'point'; key: string | null }
+  /** Brings its pane to the front; `focus` puts the cursor there as well. */
+  | { do: 'show'; key: string; focus: boolean }
+  /** Back to the pane the user came from. */
+  | { do: 'leave' }
+  | { do: 'open'; key: string | null }
+  | { do: 'draft'; name: string; text: string };
+
+export type Answer = { ok: true } | { ok: false; error: string };
+
+export type FromPlugin =
+  | { is: 'look'; look: Look }
+  | { is: 'state'; state: BoardState }
+  | { is: 'answer'; id: number; answer: Answer }
+  /** The user has chosen the pane of this task. */
+  | { is: 'chosen'; key: string }
+  /** The user has come here with the keys. */
+  | { is: 'focus' }
+  /** A page that nobody sees must not go on drawing. The browser does not tell it. */
+  | { is: 'seen'; seen: boolean };
+
+export interface Bridge {
+  first: First;
+  ask(ask: Ask): Promise<Answer>;
+  tell(tell: Tell): void;
+  listen(hear: (message: FromPlugin) => void): () => void;
+}
+
+/** What the plugin puts into the page in place of the comment in index.html. */
+export interface Plugin {
+  version: number;
+  first: Omit<First, 'state'>;
+  send(message: string): void;
+  hear?(message: FromPlugin): void;
+}
+
+declare global {
+  interface Window {
+    claudeGrid?: Plugin;
+  }
+}

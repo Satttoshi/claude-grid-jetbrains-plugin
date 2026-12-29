@@ -1,0 +1,128 @@
+// Stands in for the plugin: invented tasks, and agents that only pretend. For looking at the page in a normal browser.
+import type { Answer, Ask, BoardState, Bridge, First, FromPlugin, Look, Question, Task, Tell } from './bridge';
+
+const DARK: Look = {
+  dark: true, still: false, size: 13, font: 'Inter', mono: 'JetBrains Mono',
+  colours: {
+    ground: '#1e1f22', panel: '#2b2d30', line: '#43454a', text: '#dfe1e5', quiet: '#a3a6ae', accent: '#3574f0', 'on-accent': '#ffffff',
+    link: '#7ba6ff', good: '#73bd79', bad: '#f58a92', hover: '#3a3d42',
+  },
+};
+const LIGHT: Look = {
+  ...DARK, dark: false,
+  colours: {
+    ground: '#ffffff', panel: '#f7f8fa', line: '#d3d5db', text: '#1f2024', quiet: '#5f636e', accent: '#3574f0', 'on-accent': '#ffffff',
+    link: '#2459c4', good: '#1f7a38', bad: '#c42f3f', hover: '#e9ebf0',
+  },
+};
+
+const minutes = (count: number) => Date.now() - count * 60_000;
+
+/** What happens to a task while an agent has it: after so many steps it asks, or it is done. */
+interface Script { steps: number; questions?: Question[]; said: string }
+
+const tasks = (): Task[] => [
+  { key: 't31', number: 31, place: 'App', state: 'check', pane: true, text: 'Show the wind as an arrow that turns',
+    said: 'The arrow points where the wind goes and turns the short way round. The number stays below it.\n\nTo see it: open the app and pull down to load again. `npm run demo` changes the wind every two seconds.' },
+  { key: 't34', number: 34, place: 'App', state: 'ask', pane: true, since: minutes(6), text: 'Warn before frost\nA short message on the phone, not a sound.',
+    questions: [{ question: 'When should the warning come?', options: [
+      { label: 'The evening before', description: 'At 18:00, if the night is forecast below 0 °C' },
+      { label: 'When it gets cold', description: 'As soon as a sensor measures less than 3 °C' }] }] },
+  { key: 't29', number: 29, place: 'Sensors', state: 'stuck', pane: true, text: 'Read the old rain gauge',
+    said: 'The gauge answers only with a password, and I found none in the project. I need it, or somebody who can reset the gauge.' },
+  { key: 't35', number: 35, place: 'App', state: 'working', pane: true, since: minutes(3), text: 'Draw the week as one line\nToday is thicker than the other days.' },
+  { key: 't36', number: 36, place: 'Website', state: 'ready', text: 'Round the temperature to half degrees' },
+  { key: 't37', number: null, place: 'Sensors', state: 'idea', text: 'Say when a sensor has been silent for an hour\nOnly once, and again when it is back.' },
+  { key: 't38', number: null, place: 'Website', state: 'idea', text: 'Let visitors choose between °C and °F, and remember it for the next visit without asking for an account' },
+  { key: 't39', number: null, place: 'Docs', state: 'idea', text: 'Explain how to hang up a sensor\nWith a drawing: **north side**, two metres high, never above a <b>dark</b> roof.' },
+];
+
+const scripts: Record<string, Script> = {
+  t35: { steps: 3, said: 'The week is one line now, and today is drawn thicker.\n\nTo see it: open the app and swipe to “Week”.' },
+};
+
+/** The IDE has only the look and the focus for the page yet; the tasks are invented there, too. */
+export function standIn(outer?: { first: Omit<First, 'state'>; tell: (tell: Tell) => void; listen: Bridge['listen'] }): Bridge {
+  const wanted = new URLSearchParams(location.search);
+  const state: BoardState = {
+    tasks: wanted.has('empty') ? [] : tasks(), places: ['App', 'Sensors', 'Website', 'Docs'], agents: { active: 0, limit: 3 }, auto: false, done: 12,
+  };
+  const ears = new Set<(message: FromPlugin) => void>();
+  const steps = new Map<string, number>();
+  const answered = new Set<string>(['t35']);
+  let next = 40;
+
+  const busy = () => state.tasks.filter((task) => task.state === 'working' || task.state === 'ask').length;
+  const picture = (): BoardState => structuredClone({ ...state, agents: { active: busy(), limit: 3 } });
+  const publish = () => ears.forEach((hear) => hear({ is: 'state', state: picture() }));
+  const start = (task: Task) => {
+    Object.assign(task, { state: 'working', since: Date.now(), pane: true, said: undefined, questions: undefined });
+    steps.set(task.key, 0);
+  };
+
+  const change = (ask: Ask): string | null => {
+    if (ask.do === 'auto') { state.auto = ask.on; return null; }
+    if (ask.do === 'add') {
+      const first = state.tasks.findIndex((task) => task.state === 'idea');
+      const task: Task = { key: `t${next}`, number: ask.approve ? next : null, place: ask.place, state: ask.approve ? 'ready' : 'idea', text: ask.text };
+      state.tasks.splice(first < 0 ? state.tasks.length : first, 0, task);
+      next++;
+      return null;
+    }
+    const task = state.tasks.find((one) => one.key === ask.key);
+    if (!task) return 'This task is no longer in the list.';
+    switch (ask.do) {
+      case 'approve': task.state = 'ready'; task.number ??= Number(task.key.slice(1)); return null;
+      case 'unapprove': task.state = 'idea'; return null;
+      case 'edit': task.text = ask.text; task.place = ask.place; return null;
+      case 'remove': state.tasks = state.tasks.filter((one) => one !== task); return null;
+      case 'start':
+        if (busy() >= 3) return 'All 3 agents are busy. Start it when one of them is done.';
+        start(task);
+        return null;
+      case 'accept': state.tasks = state.tasks.filter((one) => one !== task); state.done++; return null;
+      case 'back': Object.assign(task, { state: 'ready', said: undefined, questions: undefined, since: undefined, pane: false }); return null;
+      case 'reply':
+      case 'answer':
+        if (task.state !== 'ask' && busy() >= 3) return 'All 3 agents are busy. Send it when one of them is done.';
+        answered.add(task.key);
+        start(task);
+    }
+    return null;
+  };
+
+  const tick = () => {
+    let changed = false;
+    for (const task of state.tasks.filter((one) => one.state === 'working')) {
+      const step = (steps.get(task.key) ?? 0) + 1;
+      steps.set(task.key, step);
+      if (step === 2 && !answered.has(task.key)) {
+        Object.assign(task, { state: 'ask', questions: [{ question: 'Where should it show up first?', options: [{ label: 'On the phone' }, { label: 'On the website' }] }] });
+        changed = true;
+      } else if (step >= (scripts[task.key]?.steps ?? 4)) {
+        Object.assign(task, { state: 'check', said: scripts[task.key]?.said ?? 'It is built and tried out.\n\nTo see it: open the app.' });
+        changed = true;
+      }
+    }
+    const waiting = state.tasks.find((task) => task.state === 'ready');
+    if (state.auto && waiting && busy() < 3) { start(waiting); changed = true; }
+    if (changed) publish();
+  };
+  if (!wanted.has('quiet')) setInterval(tick, 4000);
+
+  const look = wanted.get('look') === 'light' ? LIGHT : DARK;
+  return {
+    first: { look, drafts: {}, open: null, ...outer?.first, state: picture() },
+    ask: (ask) => new Promise<Answer>((resolve) => setTimeout(() => {
+      const error = change(ask);
+      if (!error) publish();
+      resolve(error ? { ok: false, error } : { ok: true });
+    }, 180)),
+    tell: (tell) => (outer ? outer.tell(tell) : console.debug('to the plugin', tell)),
+    listen: (hear) => {
+      ears.add(hear);
+      const stop = outer?.listen(hear);
+      return () => { ears.delete(hear); stop?.(); };
+    },
+  };
+}

@@ -9,3 +9,5 @@ out/
 # Signing material must never be committed
 *.pem
 *.crt
+node_modules/
+board/dist/

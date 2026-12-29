@@ -1,0 +1,332 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type { Ask, BoardState, Bridge, Look, Task } from './bridge';
+import { Glide, LEAVE_TIME } from './Glide';
+import { BoardContext, Field, Places, titleOf, useDraft, type BoardTools, type Mode, type Shown } from './parts';
+import { Row } from './Row';
+
+const GROUPS: { name: string; states: Shown[] }[] = [
+  { name: 'Waits for you', states: ['ask', 'check', 'stuck', 'leaving'] },
+  { name: 'Working', states: ['working'] },
+  { name: 'Approved', states: ['ready'] },
+  { name: 'Ideas', states: ['idea'] },
+];
+const ENTER: Partial<Record<Shown, string>> = {
+  idea: 'approves', ready: 'starts', working: 'goes to its pane', check: 'accepts', ask: 'answers', stuck: 'answers',
+};
+/** A task that has just changed by itself is not what the finger was meant for. */
+const SETTLE_TIME = 600;
+const DRAFT_TIME = 400;
+
+/** What is shown before the plugin has answered. An accepted task stays until it has slid away, so its place is kept. */
+interface Patch { task: Task; state: Shown; at: number }
+
+interface Entry { task: Task; state: Shown }
+
+function arrange(tasks: Task[], patches: Record<string, Patch>) {
+  const entries: Entry[] = tasks.map((task) => ({ task, state: patches[task.key]?.state ?? task.state }));
+  return GROUPS.map(({ name, states }) => {
+    const here = entries.filter(({ state }) => states.includes(state));
+    for (const { task, state, at } of Object.values(patches)) {
+      if (state === 'leaving' && name === GROUPS[0]?.name && !tasks.some(({ key }) => key === task.key)) here.splice(at, 0, { task, state });
+    }
+    return { name, entries: here };
+  }).filter((group) => group.entries.length > 0);
+}
+
+const sleep = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
+const without = <T,>(all: Record<string, T>, key: string) => Object.fromEntries(Object.entries(all).filter(([name]) => name !== key));
+const titleButton = (key: string) => document.querySelector<HTMLElement>(`[data-glide="${CSS.escape(key)}"] .title`);
+
+export function Board({ bridge }: { bridge: Bridge }) {
+  const { first } = bridge;
+  const [look, setLook] = useState(first.look);
+  const [state, setState] = useState(first.state);
+  const [seen, setSeen] = useState(true);
+  const [open, setOpen] = useState(first.open);
+  const [modes, setModes] = useState<Record<string, Mode>>(() => startModes(first.drafts));
+  const [patches, setPatches] = useState<Record<string, Patch>>({});
+  const [troubles, setTroubles] = useState<Record<string, string>>({});
+  const [news, setNews] = useState('');
+  const [where, setWhere] = useState<'idea' | 'list' | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const still = useStill(look);
+  useLook(look);
+
+  const groups = useMemo(() => arrange(state.tasks, patches), [state.tasks, patches]);
+  const rows = groups.flatMap((group) => group.entries).filter((entry) => entry.state !== 'leaving');
+  const changed = useRef(new Map<string, number>());
+  const drafts = useDrafts(bridge);
+
+  // The newest values for what is called later, by the plugin or after an answer.
+  const now = useRef({ state, groups, rows });
+  now.current = { state, groups, rows };
+
+  const choose = useCallback((key: string | null) => {
+    setOpen(key);
+    // Why something was refused is no longer of interest once the user goes on elsewhere.
+    setTroubles((all) => (Object.keys(all).some((name) => name !== key) ? {} : all));
+    bridge.tell({ do: 'open', key });
+  }, [bridge]);
+
+  useEffect(() => bridge.listen((message) => {
+    switch (message.is) {
+      case 'look': return setLook(message.look);
+      case 'seen': return setSeen(message.seen);
+      case 'state': {
+        const old = new Map(now.current.state.tasks.map((task) => [task.key, task]));
+        for (const task of message.state.tasks) {
+          const before = old.get(task.key);
+          if (!before || before.state === task.state) continue;
+          changed.current.set(task.key, performance.now());
+          if (task.state === 'check') setNews(`Finished: ${titleOf(task.text)}`);
+          if (task.state === 'ask' || task.state === 'stuck') setNews(`Waits for you: ${titleOf(task.text)}`);
+        }
+        return setState(message.state);
+      }
+      case 'chosen':
+        choose(message.key);
+        titleButton(message.key)?.scrollIntoView({ block: 'nearest' });
+        return;
+      case 'focus': {
+        const target = (open && titleButton(open)) || document.querySelector<HTMLElement>('.title, .new textarea');
+        target?.focus();
+      }
+    }
+  }), [bridge, choose, open]);
+
+  useEffect(() => bridge.tell({ do: 'ready' }), [bridge]);
+
+  // The pane of the task that is pointed at lights up; with the keys that is the chosen one.
+  const lit = hovered ?? (where === 'list' ? open : null);
+  useEffect(() => bridge.tell({ do: 'point', key: lit }), [bridge, lit]);
+
+  const act = useCallback(async (ask: Ask & { key: string }, as?: Shown) => {
+    const { key } = ask;
+    const group = now.current.groups.find(({ entries }) => entries.some(({ task }) => task.key === key));
+    const at = group?.entries.findIndex(({ task }) => task.key === key) ?? 0;
+    const task = group?.entries[at]?.task;
+    setTroubles((all) => without(all, key));
+    if (as && task) setPatches((all) => ({ ...all, [key]: { task, state: as, at } }));
+    const leaves = sleep(as === 'leaving' ? LEAVE_TIME - 20 : 0);
+    const answer = await bridge.ask(ask);
+    if (answer.ok) {
+      changed.current.delete(key);
+      await leaves;
+    } else {
+      setTroubles((all) => ({ ...all, [key]: answer.error }));
+      setNews(answer.error);
+    }
+    setPatches((all) => without(all, key));
+    return answer.ok;
+  }, [bridge]);
+
+  const step = useCallback((task: Task, shown: Shown) => {
+    const { key } = task;
+    if (performance.now() - (changed.current.get(key) ?? -SETTLE_TIME) < SETTLE_TIME) return;
+    const inRow = (selector: string) => {
+      choose(key);
+      // After it has opened: what is closed cannot be focused.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-glide="${CSS.escape(key)}"] ${selector}`)?.focus());
+    };
+    switch (shown) {
+      case 'idea': choose(key); setNews('Approved'); void act({ do: 'approve', key }, 'ready'); break;
+      case 'ready': choose(key); setNews('Started'); void act({ do: 'start', key }, 'working'); break;
+      case 'working': bridge.tell({ do: 'show', key, focus: true }); break;
+      case 'ask': if (task.permission) bridge.tell({ do: 'show', key, focus: true }); else inRow('[data-choice]'); break;
+      case 'stuck': inRow('textarea'); break;
+      case 'check': {
+        const all = now.current.rows;
+        const at = all.findIndex((entry) => entry.task.key === key);
+        const next = (all[at + 1] ?? all[at - 1])?.task.key ?? null;
+        const byKey = titleButton(key) === document.activeElement;
+        choose(byKey ? next : null);
+        if (byKey && next) titleButton(next)?.focus({ preventScroll: true });
+        setNews('Accepted');
+        void act({ do: 'accept', key }, 'leaving');
+      }
+    }
+  }, [act, bridge, choose]);
+
+  const toggle = useCallback((key: string) => {
+    const opens = open !== key;
+    choose(opens ? key : null);
+    if (opens) bridge.tell({ do: 'show', key, focus: false });
+  }, [bridge, choose, open]);
+
+  const mode = (open && modes[open]) || null;
+  const setMode = useCallback((next: Mode | null) => {
+    if (open) setModes((all) => (next ? { ...all, [open]: next } : without(all, open)));
+  }, [open]);
+
+  const tools = useMemo<BoardTools>(
+    () => ({ places: state.places, auto: state.auto, mode, setMode, act, step, toggle, tell: bridge.tell, ...drafts }),
+    [state.places, state.auto, mode, setMode, act, step, toggle, bridge, drafts],
+  );
+
+  const keys = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+    const target = event.target as HTMLElement;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (mode && target.closest('.row')) {
+        setMode(null);
+        if (open) titleButton(open)?.focus();
+      } else {
+        bridge.tell({ do: 'leave' });
+      }
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const at = rows.findIndex(({ task }) => task.key === (target.closest<HTMLElement>('.row')?.dataset.glide ?? (target.closest('.new') ? '' : open)));
+      const to = event.key === 'ArrowDown' ? Math.min(at + 1, rows.length - 1) : at - 1;
+      const row = rows[to];
+      if (!row) return document.querySelector<HTMLElement>('.new textarea')?.focus();
+      choose(row.task.key);
+      titleButton(row.task.key)?.focus({ preventScroll: true });
+      titleButton(row.task.key)?.closest('.row')?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    } else if (event.key === 'Enter' && target.classList.contains('title')) {
+      const row = rows.find(({ task }) => task.key === open);
+      // On a closed one it opens it, like a click.
+      if (!row || target !== titleButton(row.task.key)) return;
+      event.preventDefault();
+      if (!event.repeat) step(row.task, row.state);
+    }
+  };
+
+  const chosen = rows.find(({ task }) => task.key === open);
+  return (
+    <BoardContext value={tools}>
+      <main
+        className={`board ${still ? 'still' : ''} ${seen ? '' : 'unseen-page'}`} aria-label="Task board" onKeyDown={keys}
+        onFocus={(event) => setWhere(event.target.closest('.new') ? 'idea' : event.target.closest('.list') ? 'list' : null)}
+        onBlur={(event) => { if (!event.relatedTarget) setWhere(null); }}
+      >
+        <Bar state={state} setAuto={(on) => bridge.ask({ do: 'auto', on })} />
+        <Composer bridge={bridge} />
+        <div className="list">
+          <Glide still={still}>
+            {groups.flatMap(({ name, entries }) => [
+              <h2 key={name} data-glide={name}>{name} <span>{entries.filter((entry) => entry.state !== 'leaving').length || ''}</span></h2>,
+              ...entries.map(({ task, state: shown }) => (
+                <Row key={task.key} task={task} state={shown} open={open === task.key && shown !== 'leaving'} trouble={troubles[task.key]} point={setHovered} />
+              )),
+            ])}
+          </Glide>
+          {!groups.length && <p className="empty">{state.done ? 'All done. Write down what comes next.' : 'Write down what should be different. No agent touches it before you approve it.'}</p>}
+        </div>
+        <footer>
+          {where === 'idea' ? <><Key name="Enter" does="adds it" /><Key name="Ctrl Enter" does="approves it, too" /></> : (
+            <>{rows.length > 0 && <Key name="↑ ↓" does="choose" />}{chosen && <Key name="Enter" does={ENTER[chosen.state] ?? ''} />}{where && <Key name="Esc" does="back" />}</>
+          )}
+          <span className="done">{state.done} done</span>
+        </footer>
+        <p className="unseen" aria-live="polite">{news}</p>
+      </main>
+    </BoardContext>
+  );
+}
+
+const Key = ({ name, does }: { name: string; does: string }) => <span className="key"><kbd>{name}</kbd> {does}</span>;
+
+function Bar({ state, setAuto }: { state: BoardState; setAuto: (on: boolean) => void }) {
+  const { active, limit } = state.agents;
+  return (
+    <header className="bar">
+      <label>
+        <input type="checkbox" role="switch" checked={state.auto} onChange={(event) => setAuto(event.target.checked)} />
+        Auto mode
+      </label>
+      <span className="agents">
+        <span aria-hidden="true">{Array.from({ length: limit }, (_, at) => <i key={at} className={at < active ? 'on' : ''} />)}</span>
+        {active} of {limit} {limit === 1 ? 'agent' : 'agents'}
+      </span>
+    </header>
+  );
+}
+
+function Composer({ bridge }: { bridge: Bridge }) {
+  const [text, setText] = useDraft('idea');
+  const [trouble, setTrouble] = useState('');
+  const [wanted, setWanted] = useState('');
+  const places = bridge.first.state.places;
+  const place = places.includes(wanted) ? wanted : (places[0] ?? '');
+  const field = useRef<HTMLDivElement>(null);
+  const add = async (approve: boolean) => {
+    const idea = text.trim();
+    if (!idea) return;
+    setText('');
+    setTrouble('');
+    const known = new Set([...document.querySelectorAll<HTMLElement>('.row')].map((row) => row.dataset.glide));
+    const answer = await bridge.ask({ do: 'add', text: idea, place, approve });
+    if (!answer.ok) {
+      setTrouble(answer.error);
+      setText(idea);
+      return;
+    }
+    requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('.row')].find((row) => !known.has(row.dataset.glide))
+      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  };
+  return (
+    <div className="new" ref={field}>
+      <div className="box">
+        <Field aria-label="New idea" placeholder="New idea, Enter adds it" value={text} onChange={(event) => setText(event.target.value)} send={add} />
+        <Places chosen={place} choose={setWanted} />
+      </div>
+      {trouble && <p className="trouble" role="alert">{trouble}</p>}
+    </div>
+  );
+}
+
+/** A task whose answer was not sent yet shows it again. */
+const startModes = (drafts: Record<string, string>) => Object.fromEntries(Object.keys(drafts).flatMap((name): [string, Mode][] => {
+  const [kind, key] = name.split(' ');
+  return key && (kind === 'reply' || kind === 'edit') ? [[key, kind]] : [];
+}));
+
+/** The plugin keeps what is typed. It hears of it after a short pause, and before the page can disappear. */
+function useDrafts(bridge: Bridge) {
+  const tools = useMemo(() => {
+    const texts = new Map(Object.entries(bridge.first.drafts));
+    const waiting = new Map<string, number>();
+    const flush = (name: string) => {
+      window.clearTimeout(waiting.get(name));
+      if (waiting.delete(name)) bridge.tell({ do: 'draft', name, text: texts.get(name) ?? '' });
+    };
+    return {
+      readDraft: (name: string) => texts.get(name) ?? '',
+      writeDraft: (name: string, text: string) => {
+        texts.set(name, text);
+        window.clearTimeout(waiting.get(name));
+        waiting.set(name, window.setTimeout(() => flush(name), DRAFT_TIME));
+      },
+      flushDrafts: () => [...waiting.keys()].forEach(flush),
+    };
+  }, [bridge]);
+  useEffect(() => {
+    window.addEventListener('blur', tools.flushDrafts);
+    return () => window.removeEventListener('blur', tools.flushDrafts);
+  }, [tools]);
+  return tools;
+}
+
+function useStill(look: Look) {
+  const [wanted, setWanted] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    const query = matchMedia('(prefers-reduced-motion: reduce)');
+    const follow = () => setWanted(query.matches);
+    query.addEventListener('change', follow);
+    return () => query.removeEventListener('change', follow);
+  }, []);
+  return wanted || look.still;
+}
+
+/** The size counts for the whole page, the menus on top of it included. */
+function useLook(look: Look) {
+  useLayoutEffect(() => {
+    const { style } = document.documentElement;
+    for (const [name, colour] of Object.entries(look.colours)) style.setProperty(`--${name}`, colour);
+    style.setProperty('--font', `'${look.font}'`);
+    style.setProperty('--mono', `'${look.mono}'`);
+    style.fontSize = `${look.size}px`;
+    style.colorScheme = look.dark ? 'dark' : 'light';
+  }, [look]);
+}
