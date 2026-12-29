@@ -79,6 +79,22 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.0.0</h3>
+            <ul>
+              <li>New: a task board beside the panes. Write down ideas and approve them; Claude works on them in the
+                  panes, and you accept the result or send it back with what is missing. Off by default: switch on
+                  "Task Board" in the tool window's menu, per project.</li>
+              <li>A switch in the title bar shows the grid, the board or both.</li>
+              <li>Claude's questions are answered on the board, with one click or in your own words.</li>
+              <li>Board and panes belong together: pointing at a task lights up its pane, a click brings it to the
+                  front, and going to a pane opens its task.</li>
+              <li>While you do not see the board, a notification and a mark on the icon tell you that a task waits.</li>
+              <li>The tasks are a Markdown file in your project, <code>.claude-grid/TASKS.md</code>, which you can also
+                  edit by hand. An approval only counts on the computer where you gave it, so a repository cannot
+                  start an agent.</li>
+              <li>Categories can have a note that every agent gets with its task, finished tasks can have buttons with
+                  prompts of your own, and <code>/</code> suggests your skills.</li>
+            </ul>
             <h3>0.9.0</h3>
             <ul>
               <li>Agents can continue closed sessions: they find one by its name or report and reopen it with a new prompt.
