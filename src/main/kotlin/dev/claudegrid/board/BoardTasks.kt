@@ -37,6 +37,8 @@ import java.nio.file.Path
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.min
 
 /**
  * The tasks of the board: reads and changes the list in the project, starts agents for approved tasks and follows them.
@@ -53,6 +55,7 @@ class BoardTasks(private val project: Project) : Disposable {
 
     /** Replaced in tests. */
     internal var root: Path? = project.basePath?.let(Path::of)
+    internal var startTime = START_TIME
 
     /** What was read last; null until then. */
     @Volatile
@@ -213,10 +216,24 @@ class BoardTasks(private val project: Project) : Disposable {
             session.status.active -> TaskState.WORKING
             reported != null -> reported
             // Somebody who has interrupted it is about to say something.
-            session.status == SessionStatus.IDLE && System.currentTimeMillis() - session.statusSince < NO_REPORT_TIME -> null
+            session.status == SessionStatus.IDLE && settlesAt(session) != null -> null
             else -> TaskState.STUCK
         }
     }
+
+    /** When it will be clear what is the matter with [session], unless it says so itself; null if there is nothing to wait for. */
+    private fun settlesAt(session: ClaudeSession): Long? = when {
+        session.status == SessionStatus.IDLE && session.report == null -> session.statusSince + NO_REPORT_TIME
+        session.status == SessionStatus.STARTING && session.awaitingPrompt -> session.statusSince + startTime
+        else -> null
+    }?.takeIf { it > System.currentTimeMillis() }
+
+    /**
+     * Claude asks something before it begins, for example whether this folder can be trusted. No hook tells about that; it
+     * only takes too long.
+     */
+    private fun isHeldUp(session: ClaudeSession) =
+        session.status == SessionStatus.STARTING && session.awaitingPrompt && settlesAt(session) == null
 
     private fun shown(task: ListedTask): Shown? {
         if (task.state == TaskState.DONE) return null
@@ -230,6 +247,7 @@ class BoardTasks(private val project: Project) : Disposable {
             else -> when {
                 agent == null -> Shown.STUCK
                 agent.session?.status == SessionStatus.NEEDS_INPUT -> Shown.ASK
+                agent.session?.let(::isHeldUp) == true -> Shown.ASK
                 else -> Shown.WORKING
             }
         }
@@ -263,7 +281,8 @@ class BoardTasks(private val project: Project) : Disposable {
                     return@mapNotNull null
                 }
                 val agent = agentOf(task) ?: return@mapNotNull null
-                val state = verdict(agent) ?: return@mapNotNull null.also { if (agent.session?.status == SessionStatus.IDLE) lookAgain() }
+                agent.session?.let(::settlesAt)?.let(::lookAgain)
+                val state = verdict(agent) ?: return@mapNotNull null
                 val report = agent.report?.takeIf { state != TaskState.WORKING && it.at > remembered.noted }
                 val stopped = state == TaskState.STUCK && task.state == TaskState.WORKING && agent.report == null
                 val note = when {
@@ -287,14 +306,15 @@ class BoardTasks(private val project: Project) : Disposable {
         }
     }
 
-    private val lookingAgain = AtomicBoolean()
+    private val nextLook = AtomicLong(Long.MAX_VALUE)
 
-    private fun lookAgain() {
-        if (!lookingAgain.compareAndSet(false, true)) return
+    /** Reads again [at] that time, or before. That look asks for the next one, if there is still something to wait for. */
+    private fun lookAgain(at: Long) {
+        if (nextLook.getAndUpdate { min(it, at) } <= at) return
         AppExecutorUtil.getAppScheduledExecutorService().schedule({
-            lookingAgain.set(false)
+            nextLook.set(Long.MAX_VALUE)
             if (!project.isDisposed) refresh()
-        }, NO_REPORT_TIME + 500, TimeUnit.MILLISECONDS)
+        }, at - System.currentTimeMillis() + 50, TimeUnit.MILLISECONDS)
     }
 
     // --- Changing the list. On the thread of the board. ---
@@ -607,7 +627,7 @@ class BoardTasks(private val project: Project) : Disposable {
                 remembered(task)?.since?.takeIf { it > 0 }?.let { addProperty("since", it) }
                 val questions = session?.question?.get("questions") as? JsonArray
                 if (shown == Shown.ASK) {
-                    if (questions != null) add("questions", questions) else addProperty("permission", session?.permission ?: "It waits for you in its pane.")
+                    if (questions != null) add("questions", questions) else addProperty("permission", session?.permission ?: if (session?.let(::isHeldUp) == true) HELD_UP else "It waits for you in its pane.")
                     addProperty("answerable", session?.heldQuestion != null)
                 }
             }
@@ -630,6 +650,10 @@ class BoardTasks(private val project: Project) : Disposable {
 
         /** How long an agent may be idle without a report before it counts as stuck, in milliseconds. */
         private const val NO_REPORT_TIME = 20_000L
+
+        /** How long a shell and claude may take to start, in milliseconds. */
+        private const val START_TIME = 15_000L
+        private const val HELD_UP = "It has not begun yet. Claude may be asking something in its pane, for example whether this folder can be trusted."
         private const val MAX_REMEMBERED = 1000
 
         /** Of a task, a message, a note or the project's instructions. */

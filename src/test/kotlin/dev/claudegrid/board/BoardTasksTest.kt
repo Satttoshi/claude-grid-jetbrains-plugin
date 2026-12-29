@@ -43,6 +43,7 @@ class BoardTasksTest : GridApiTestCase() {
         val folder = root
         try {
             manager.questionsAnsweredOnBoard = false
+            tasks.startTime = 15_000
             settle()
             memory.boardTasks = mutableListOf()
             memory.boardDrafts = mutableMapOf()
@@ -398,6 +399,23 @@ class BoardTasksTest : GridApiTestCase() {
         val document = FileDocumentManager.getInstance().getDocument(file)!!
         WriteCommandAction.runWriteCommandAction(project) { document.insertString(document.textLength, text) }
         return document
+    }
+
+    fun `test an agent that does not begin waits for the user in its pane`() {
+        tasks.startTime = 400
+        approve("Water")
+        does("start", "Water")
+        assertEquals("working", state("Water"))
+        PlatformTestUtil.waitWithEventsDispatching("still said to be working", { state("Water") == "ask" }, 5)
+        assertTrue("folder can be trusted" in shown("Water").string("permission")!!)
+        assertFalse(shown("Water")["answerable"].asBoolean)
+        assertSize(1, tasks.waiting())
+        val agent = tasks.sessionOf(shown("Water").string("key")!!)!!
+        hook(agent, "SessionStart")
+        hook(agent, "UserPromptSubmit")
+        settle()
+        assertEquals("working", state("Water"))
+        assertTrue("nothing of this is noted in the list", line("Water").startsWith("- [~]"))
     }
 
     fun `test what was typed in the editor and not saved is kept`() {

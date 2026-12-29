@@ -36,11 +36,9 @@ internal object BoardPrompts {
                 others.joinToString("\n") { "  - Task ${it.number} (${it.place}): ${it.title}" }
         }.orEmpty(),
         """
-        When you are done or cannot go on, report with the tool report_result. The user reads your summary on the board and has not seen your work. Write it short and in this order:
-        1. what is different now, in one or two sentences,
-        2. how to see or try it: what to open, run or click,
-        3. what you could not check, and what you decided yourself,
-        4. your commits, if there are any.
+        When you are done or cannot go on, report with the tool report_result. The user reads your summary on the board, in a narrow column, and has not seen your work.
+        Write a few short sentences to them: first what is different now, then how to see or try it (what to open, run or click). After that only what they have to know: what you could not check, what you decided for them, your commits.
+        No numbers, no headings, nothing about how you worked, and nothing about what there was none of.
         """.trimIndent(),
     )
 
