@@ -227,7 +227,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
           {!groups.length && <p className="empty">{state.done ? 'All done. Write down what comes next.' : 'Write down what should be different. No agent touches it before you approve it.'}</p>}
         </div>
         <footer>
-          {where === 'idea' ? <><Key name="Enter" does="adds it" /><Key name="Ctrl Enter" does="approves it, too" /></> : (
+          {where === 'idea' ? <><Key name="Enter" does="adds it" /><Key name={`${CTRL} Enter`} does="approves it, too" /></> : (
             <>{rows.length > 0 && <Key name="↑ ↓" does="choose" />}{chosen && <Key name="Enter" does={ENTER[chosen.state] ?? ''} />}{where && <Key name="Esc" does="back" />}</>
           )}
           <span className="done">{state.done} done</span>
@@ -238,6 +238,9 @@ export function Board({ bridge }: { bridge: Bridge }) {
     </BoardContext>
   );
 }
+
+/** As it is written on the keyboard; the page takes both everywhere. */
+const CTRL = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl';
 
 const Key = ({ name, does }: { name: string; does: string }) => <span className="key"><kbd>{name}</kbd> {does}</span>;
 
