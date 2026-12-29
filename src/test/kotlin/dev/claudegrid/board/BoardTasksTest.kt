@@ -2,12 +2,17 @@ package dev.claudegrid.board
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.editor.Document
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.PlatformTestUtil
 import dev.claudegrid.api.Caller
 import dev.claudegrid.api.GridApi
 import dev.claudegrid.api.GridApiTestCase
 import dev.claudegrid.api.string
 import dev.claudegrid.session.BOARD_OWNER
+import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.SessionStatus
@@ -385,6 +390,57 @@ class BoardTasksTest : GridApiTestCase() {
         assertEquals("ready", state("Water"))
         assertTrue(line("Water").startsWith("- [!]"))
         manager.sessions.toList().forEach { ConversationTracker.forget(it.id); manager.close(it) }
+    }
+
+    /** What somebody types into the list in the editor, without saving it. */
+    private fun type(text: String): Document {
+        val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(list)!!
+        val document = FileDocumentManager.getInstance().getDocument(file)!!
+        WriteCommandAction.runWriteCommandAction(project) { document.insertString(document.textLength, text) }
+        return document
+    }
+
+    fun `test what was typed in the editor and not saved is kept`() {
+        val document = type("- [ ] Typed\n")
+        approve("Water")
+        assertTrue("Typed" in Files.readString(list))
+        assertEquals("idea", state("Typed"))
+        PlatformTestUtil.waitWithEventsDispatching("the editor does not show the change", { "- [!] Water" in document.text }, 10)
+        assertEquals(Files.readString(list), document.text)
+    }
+
+    fun `test the board and the editor write one after the other`() {
+        approve("Water")
+        val document = type("- [ ] Typed\n")
+        assertNull(ask("unapprove", shown("Water")))
+        assertTrue("Typed" in Files.readString(list))
+        PlatformTestUtil.waitWithEventsDispatching("the editor does not show the change", { "- [ ] Water" in document.text }, 10)
+        assertEquals(Files.readString(list), document.text)
+        type("- [ ] Typed again\n")
+        approve("Water")
+        assertTrue("Typed again" in Files.readString(list))
+    }
+
+    fun `test nothing gets lost however fast the editor and the board take turns`() {
+        for (turn in 1..25) {
+            type("- [ ] Typed $turn\n")
+            does(if (state("Water") == "idea") "approve" else "unapprove", "Water")
+            assertTrue("turn $turn", "Typed $turn\n" in Files.readString(list))
+        }
+    }
+
+    fun `test saving in the editor never shows an empty board`() {
+        val seen = mutableSetOf<Int>()
+        val connection = project.messageBus.connect(testRootDisposable)
+        connection.subscribe(ClaudeGridListener.TOPIC, object : ClaudeGridListener {
+            override fun tasksChanged() { seen += tasks.picture()!!.getAsJsonArray("tasks").size() }
+        })
+        for (turn in 1..25) {
+            FileDocumentManager.getInstance().saveDocument(type("- [ ] Typed $turn\n"))
+            read()
+            assertEquals("idea", state("Typed $turn"))
+        }
+        assertFalse(0 in seen)
     }
 
     fun `test names of the page stay apart`() {

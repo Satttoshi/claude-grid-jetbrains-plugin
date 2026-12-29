@@ -15,6 +15,7 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
+import com.intellij.openapi.vfs.newvfs.ManagingFS
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.util.concurrency.AppExecutorUtil
 import dev.claudegrid.api.string
@@ -123,6 +124,7 @@ class BoardTasks(private val project: Project) : Disposable {
         val files = TaskFiles(settings.tasks)
         val now = try {
             settings.problem?.let { throw BoardProblem(it) }
+            awaitSaved(files)
             Known(settings, files.read(), files.countArchived(), null)
         } catch (e: BoardProblem) {
             Known(settings, known?.list ?: TaskList(""), known?.done ?: 0, e.message)
@@ -139,6 +141,16 @@ class BoardTasks(private val project: Project) : Disposable {
         }
         onEdt { publish() }
         return now
+    }
+
+    /**
+     * The IDE writes a document to the disk a moment after it was saved, and empties the file first. Whoever reads it in
+     * between sees an old list or none at all, and would write that back.
+     */
+    private fun awaitSaved(files: TaskFiles) {
+        for (path in listOf(files.list, files.archive)) {
+            LocalFileSystem.getInstance().findFileByNioFile(path)?.let(ManagingFS.getInstance()::flushPendingUpdates)
+        }
     }
 
     private fun publish() = project.messageBus.syncPublisher(ClaudeGridListener.TOPIC).tasksChanged()
@@ -290,15 +302,16 @@ class BoardTasks(private val project: Project) : Disposable {
     private fun change(how: (TaskList) -> TaskList) {
         val settings = BoardSettings.read(root ?: throw ProcessCanceledException())
         settings.problem?.let { throw BoardProblem(it) }
+        val files = TaskFiles(settings.tasks)
         // Somebody may be writing in it in the editor. The IDE would ask which of the two texts to keep.
         onEdt {
             val documents = FileDocumentManager.getInstance()
-            for (path in listOf(settings.tasks, TaskFiles(settings.tasks).archive)) {
+            for (path in listOf(files.list, files.archive)) {
                 val file = LocalFileSystem.getInstance().findFileByNioFile(path) ?: continue
                 documents.getCachedDocument(file)?.takeIf(documents::isDocumentUnsaved)?.let(documents::saveDocument)
             }
         }
-        val files = TaskFiles(settings.tasks)
+        awaitSaved(files)
         val before = files.read()
         val after = how(before)
         if (after.toString() == before.toString() && after.tasks.none { it.state == TaskState.DONE }) return
