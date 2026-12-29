@@ -66,6 +66,8 @@ Rest the pointer on a symbol to read what it means. The list of categories besid
 
 A finished task can have buttons of your own next to "Send back": "+ Button" asks for a name and a prompt, for example "Submit" and `/submit`. The button then opens a field for anything you want to add, and sends both to the agent that worked on the task. Your buttons belong to the project but are kept on your computer only; the board never takes them from a file in the repository.
 
+Type `/` in any text field of the board to choose from the skills and commands Claude Code has in this project: those in `.claude/skills` and `.claude/commands`, from the project directory up to the root of the repository, and your own in `~/.claude`. The ones it knows are highlighted. Skills of plugins and of directories below the project are not suggested, but you can type them. Web addresses in tasks and reports open in your browser.
+
 The board needs the IDE's built-in browser (JCEF). Without it the grid works as before, and the board says why it is not there.
 
 ## Let agents and tools run sessions (MCP)
