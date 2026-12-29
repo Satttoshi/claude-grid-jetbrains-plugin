@@ -79,6 +79,13 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.1.0</h3>
+            <ul>
+              <li>New: auto mode for the task board. Switch it on at the top of the board, and approved tasks start by
+                  themselves as soon as an agent is free, up to the limit you have set. Off by default, per project.</li>
+              <li>A task you stop or put back waits until you start it yourself, and auto mode switches itself off when an
+                  error stops an agent, for example a usage limit.</li>
+            </ul>
             <h3>1.0.1</h3>
             <ul>
               <li>The switch between grid and board is always in the title bar. Choose Both or Board there to switch the
