@@ -25,26 +25,35 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * The panes and the board to their right, or only one of them; the [ViewSwitch] above them chooses. The board keeps its
+ * The panes and the board to their right, or only one of them; the [ViewSwitch] in the title bar chooses. The board keeps its
  * width and the panes get the rest; where there is no room for both, one of them is in front. The grid is never moved to
  * another parent for this, only hidden, so the terminals stay.
  */
 class GridWithBoard(private val project: Project, private val grid: GridPanel) : JPanel(null), Disposable {
     private val board = BoardManager.getInstance(project)
     private val divider = Divider()
-    private val switch = ViewSwitch({ !board.still }, ::show)
     private var panel: BoardPanel? = null
 
     /** Only counts while the window is narrow. */
     private var boardInFront = false
     private var narrow = false
 
+    /** Stands in the title bar of the tool window. */
+    val switch = ViewSwitch({ !board.still }, ::show)
+
     val boardVisible: Boolean get() = panel?.isVisible == true
     val gridVisible: Boolean get() = grid.isVisible
+
+    /** Whether the title bar has the buttons that every pane has as well. Where it is short of room, the switch comes first. */
+    val showsPaneButtons: Boolean get() = titleHasRoom(MIN_PANE_BUTTONS)
+
+    /** The same for the buttons that arrange the panes and go from one to the next. */
+    val showsGridButtons: Boolean get() = titleHasRoom(MIN_GRID_BUTTONS)
+    private var buttonsShown = true to true
+
     val view: GridView get() = if (!boardVisible) GridView.PANES else if (gridVisible) GridView.BOTH else GridView.BOARD
 
     init {
-        add(switch)
         add(grid)
         add(divider)
         project.messageBus.connect(this).subscribe(ClaudeGridListener.TOPIC, object : ClaudeGridListener {
@@ -133,11 +142,18 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         grid.isVisible = !(showBoard && (narrow || board.alone))
         divider.isVisible = showBoard && gridVisible
         if (!board.enabled) dropBoard()
-        switch.isVisible = board.enabled
+        ToolWindowManager.getInstance(project).getToolWindow(ClaudeGridToolWindowFactory.ID)?.let { ClaudeGridToolWindowFactory.keepTitleBar(it, board.enabled) }
         switch.tell(view, roomForBoth = !narrow)
+        switch.compact = width < JBUI.scale(MIN_NAMES)
+        val buttons = showsPaneButtons to showsGridButtons
+        if (buttons != buttonsShown) ActivityTracker.getInstance().inc()
+        buttonsShown = buttons
         revalidate()
         repaint()
     }
+
+    /** The buttons for panes would only be in the way while the board hides the panes. */
+    private fun titleHasRoom(least: Int) = !board.enabled || gridVisible && width >= JBUI.scale(least)
 
     private fun tooNarrow() = width < JBUI.scale(MIN_GRID + DIVIDER + MIN_BOARD)
 
@@ -155,12 +171,9 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         if (width > 0 && narrow != tooNarrow()) arrange()
         val boardWidth = if (divider.isVisible) boardWidth() else 0
         val gap = if (divider.isVisible) JBUI.scale(DIVIDER) else 0
-        val top = if (switch.isVisible) switch.preferredSize.height else 0
-        val below = height - top
-        switch.setBounds(0, 0, width, top)
-        grid.setBounds(0, top, width - boardWidth - gap, below)
-        divider.setBounds(width - boardWidth - gap, top, gap, below)
-        if (divider.isVisible) panel?.setBounds(width - boardWidth, top, boardWidth, below) else panel?.setBounds(0, top, width, below)
+        grid.setBounds(0, 0, width - boardWidth - gap, height)
+        divider.setBounds(width - boardWidth - gap, 0, gap, height)
+        if (divider.isVisible) panel?.setBounds(width - boardWidth, 0, boardWidth, height) else panel?.setBounds(0, 0, width, height)
     }
 
     private fun boardWidth() = JBUI.scale(board.width).coerceIn(JBUI.scale(MIN_BOARD), widest())
@@ -201,6 +214,11 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         private const val MIN_GRID = 360
         private const val MIN_BOARD = 320
         private const val DIVIDER = 6
+
+        /** What the title bar needs for the names in the switch, and for the two kinds of buttons beside it. */
+        private const val MIN_NAMES = 780
+        private const val MIN_PANE_BUTTONS = 640
+        private const val MIN_GRID_BUTTONS = 530
 
         fun create(project: Project, parent: Disposable): GridWithBoard {
             val host = GridWithBoard(project, GridPanel(project))

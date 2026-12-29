@@ -1,14 +1,22 @@
 package dev.claudegrid.ui
 
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.Presentation
+import com.intellij.openapi.actionSystem.ex.CustomComponentAction
 import com.intellij.openapi.keymap.KeymapUtil
-import com.intellij.ui.JBColor
+import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.project.Project
+import com.intellij.ui.ColorUtil
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.GraphicsUtil
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.claudegrid.board.BoardColours
+import dev.claudegrid.board.BoardManager
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
+import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Graphics
@@ -17,6 +25,7 @@ import java.awt.event.ItemEvent
 import java.awt.geom.Path2D
 import java.awt.geom.RoundRectangle2D
 import javax.swing.ButtonGroup
+import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JRadioButton
 import javax.swing.Timer
@@ -32,19 +41,42 @@ enum class GridView(val label: String, val means: String) {
     BOARD("Board", "Only the task board"),
 }
 
+/** Puts the [switch] into the title bar, next to the name of the tool window, while the board is switched on. */
+class ViewSwitchAction(private val project: Project, private val switch: ViewSwitch) : DumbAwareAction(), CustomComponentAction {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabledAndVisible = BoardManager.getInstance(project).enabled
+    }
+
+    override fun createCustomComponent(presentation: Presentation, place: String): JComponent = switch
+
+    /** The parts of the switch do it themselves. */
+    override fun actionPerformed(e: AnActionEvent) = Unit
+}
+
 /**
- * The large switch between the panes and the board, only there while the board is switched on. Its parts are radio buttons,
- * so the arrow keys and screen readers know them; a click does not take the focus from where the user is typing.
+ * The large switch between the panes and the board, in the title bar of the tool window. Its parts are radio buttons, so the
+ * arrow keys and screen readers know them; a click does not take the focus from where the user is typing.
  */
 class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView) -> Unit) : JPanel(null) {
     private val parts = GridView.entries.map(::Part)
     private val track = Track()
     private var colours: BoardColours? = null
+    private var markColour: Color? = null
     private var view: GridView? = null
 
     /** Where the mark is: 0 is the first part, 2 the last. */
     private var mark = 0.0
     private var movement: Timer? = null
+
+    /** Only the icons, where the title bar has no room for more. */
+    var compact = false
+        set(value) {
+            if (field == value) return
+            field = value
+            revalidate()
+            repaint()
+        }
 
     /** The parts are told what is shown, instead of being asked by the user. */
     private var telling = false
@@ -90,22 +122,22 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
     }
 
     private fun colours() = colours ?: BoardColours.ofTheme().also { colours = it }
+    private fun markColour() = markColour ?: underVeil(colours()).also { markColour = it }
 
     override fun updateUI() {
         super.updateUI()
         colours = null
+        markColour = null
     }
 
-    override fun getPreferredSize() = Dimension(JBUI.scale(PART_WIDTH * 3 + 2 * GAP), JBUI.scale(HEIGHT + 2 * MARGIN))
+    override fun getPreferredSize() =
+        Dimension(JBUI.scale((if (compact) COMPACT_WIDTH else PART_WIDTH) * parts.size + 2 * GAP + MARGIN), JBUI.scale(HEIGHT))
+
+    override fun getMinimumSize(): Dimension = preferredSize
 
     override fun doLayout() {
-        val wide = min(preferredSize.width, width - JBUI.scale(2 * MARGIN))
-        track.setBounds((width - wide) / 2, JBUI.scale(MARGIN), wide, JBUI.scale(HEIGHT))
-    }
-
-    override fun paintComponent(g: Graphics) {
-        g.color = JBColor.border()
-        g.fillRect(0, height - 1, width, 1)
+        val high = min(height, JBUI.scale(HEIGHT))
+        track.setBounds(JBUI.scale(MARGIN), (height - high) / 2, width - JBUI.scale(MARGIN), high)
     }
 
     /** The groove with the mark that slides to the chosen part. */
@@ -132,7 +164,7 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
             g2.color = colours.ground
             val line = JBUI.scale(1).toDouble()
             g2.fill(RoundRectangle2D.Double(line, line, width - 2 * line, height - 2 * line, arc - line, arc - line))
-            g2.color = colours.accent
+            g2.color = markColour()
             g2.fill(RoundRectangle2D.Double(gap + mark * partWidth, gap, partWidth, height - 2 * gap, arc - gap, arc - gap))
             g2.dispose()
         }
@@ -167,22 +199,17 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
             }
             g2.color = if (marked) colours.onAccent else if (isEnabled) colours.text else colours.quiet
             if (!isEnabled) g2.composite = AlphaComposite.SrcOver.derive(0.55f)
-            g2.font = JBFont.label().biggerOn(1f).asBold()
+            g2.font = JBFont.label().asBold()
             val metrics = g2.fontMetrics
             val icon = JBUI.scale(ICON)
-            val space = JBUI.scale(8)
-            // In a very narrow window the name is what counts.
-            val withIcon = icon + space + metrics.stringWidth(text) + JBUI.scale(12) <= width
-            var x = (width - metrics.stringWidth(text) - if (withIcon) icon + space else 0) / 2
-            if (withIcon) {
-                drawIcon(g2, x.toDouble(), (height - icon) / 2.0, icon / 16.0)
-                x += icon + space
-            }
-            g2.drawString(text, x, (height - metrics.height) / 2 + metrics.ascent)
+            val space = JBUI.scale(7)
+            val x = (width - icon - if (compact) 0 else space + metrics.stringWidth(text)) / 2
+            drawIcon(g2, x.toDouble(), (height - icon) / 2.0, icon / 16.0)
+            if (!compact) g2.drawString(text, x + icon + space, (height - metrics.height) / 2 + metrics.ascent)
             if (isFocusOwner) {
                 g2.color = if (marked) colours.onAccent else colours.link
                 g2.stroke = BasicStroke(JBUIScale.scale(1.5f))
-                val inset = JBUI.scale(3)
+                val inset = JBUI.scale(2)
                 g2.drawRoundRect(inset, inset, width - 2 * inset - 1, height - 2 * inset - 1, arc - inset, arc - inset)
             }
             g2.dispose()
@@ -204,17 +231,30 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
         }
     }
 
-    private companion object {
+    companion object {
         /** In unscaled pixels. */
-        const val HEIGHT = 36
-        const val PART_WIDTH = 116
-        const val MARGIN = 8
-        const val GAP = 3
-        const val ARC = 12
-        const val ICON = 16
+        private const val HEIGHT = 30
+        private const val PART_WIDTH = 92
+        private const val COMPACT_WIDTH = 38
+
+        /** To the title on its left. */
+        private const val MARGIN = 8
+        private const val GAP = 2
+        private const val ARC = 11
+        private const val ICON = 16
 
         /** In milliseconds. */
-        const val MOVE_TIME = 260
-        const val FRAME_TIME = 8
+        private const val MOVE_TIME = 260
+        private const val FRAME_TIME = 8
+
+        /** How much white a light theme lays over the title bar of a window that is not in use. */
+        const val VEIL = 30 / 255.0
+
+        /** The colour of the mark: that of the main buttons, dark enough to be readable under the veil as well. */
+        fun underVeil(colours: BoardColours): Color {
+            if (ColorUtil.isDark(colours.panel)) return colours.accent
+            return generateSequence(colours.accent) { ColorUtil.mix(it, Color.BLACK, 0.04) }.take(30)
+                .firstOrNull { BoardColours.contrast(colours.onAccent, ColorUtil.mix(it, Color.WHITE, VEIL)) >= BoardColours.READABLE } ?: colours.accent
+        }
     }
 }

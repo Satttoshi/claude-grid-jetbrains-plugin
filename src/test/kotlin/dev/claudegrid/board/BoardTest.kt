@@ -2,9 +2,13 @@ package dev.claudegrid.board
 
 import com.intellij.ide.browsers.BrowserLauncher
 import com.intellij.ide.browsers.WebBrowser
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.components.JBLabel
@@ -15,7 +19,7 @@ import dev.claudegrid.session.FakeTerminal
 import dev.claudegrid.state.ClaudeGridState
 import dev.claudegrid.ui.GridPanel
 import dev.claudegrid.ui.GridView
-import dev.claudegrid.ui.ViewSwitch
+import dev.claudegrid.ui.ViewSwitchAction
 import dev.claudegrid.ui.GridWithBoard
 import java.io.File
 import java.nio.file.Path
@@ -28,8 +32,7 @@ class BoardTest : BasePlatformTestCase() {
     private lateinit var browsers: FakeBrowsers
 
     private val grid get() = UIUtil.findComponentOfType(host, GridPanel::class.java)!!
-    private val switch get() = UIUtil.findComponentOfType(host, ViewSwitch::class.java)!!
-    private fun part(view: GridView) = UIUtil.findComponentsOfType(switch, JRadioButton::class.java)[view.ordinal]
+    private fun part(view: GridView) = UIUtil.findComponentsOfType(host.switch, JRadioButton::class.java)[view.ordinal]
     private val host by lazy { GridWithBoard.create(project, testRootDisposable) }
 
     override fun setUp() {
@@ -50,6 +53,10 @@ class BoardTest : BasePlatformTestCase() {
         }
     }
 
+    private fun updated(action: AnAction) =
+        TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project)).also { action.update(it) }.presentation
+    private fun shown(action: AnAction) = updated(action).isVisible
+
     private fun use(fake: FakeBrowsers) {
         browsers = fake
         ApplicationManager.getApplication().replaceService(BoardBrowsers::class.java, fake, testRootDisposable)
@@ -65,8 +72,7 @@ class BoardTest : BasePlatformTestCase() {
         assertFalse(board.enabled)
         assertFalse(host.boardVisible)
         assertEquals(1200, grid.width)
-        assertFalse(switch.isVisible)
-        assertEquals(0, grid.y)
+        assertFalse(shown(ViewSwitchAction(project, host.switch)))
         assertEmpty(browsers.made)
 
         board.enabled = true
@@ -74,8 +80,7 @@ class BoardTest : BasePlatformTestCase() {
         assertTrue(host.boardVisible)
         assertSize(1, browsers.made)
         assertEquals(1200 - 400 - 6, grid.width)
-        assertTrue(switch.isVisible)
-        assertEquals(switch.height, grid.y)
+        assertTrue(shown(ViewSwitchAction(project, host.switch)))
 
         board.enabled = false
         host.doLayout()
@@ -144,7 +149,6 @@ class BoardTest : BasePlatformTestCase() {
         host.show(GridView.BOARD)
         board.enabled = false
         assertTrue(grid.isVisible)
-        assertFalse(switch.isVisible)
     }
 
     fun `test a board alone stays in front when the window gets narrow and wide again`() {
@@ -214,6 +218,21 @@ class BoardTest : BasePlatformTestCase() {
 
         browsers.made.last().say("""{"version":1,"do":"draft","name":"idea","text":""}""")
         assertEmpty(board.drafts.entries)
+    }
+
+    fun `test the switch comes before the buttons in a narrow title bar`() {
+        size(400)
+        assertTrue("without the board nothing changes", host.showsPaneButtons && host.showsGridButtons)
+        board.enabled = true
+        assertFalse(host.showsPaneButtons || host.showsGridButtons)
+        assertTrue(host.switch.compact)
+        size(600)
+        assertTrue(host.showsGridButtons && !host.showsPaneButtons)
+        size(1200)
+        assertTrue(host.showsPaneButtons && host.showsGridButtons)
+        assertFalse(host.switch.compact)
+        host.show(GridView.BOARD)
+        assertFalse("there are no panes to see", host.showsPaneButtons || host.showsGridButtons)
     }
 
     fun `test only web addresses are opened`() {

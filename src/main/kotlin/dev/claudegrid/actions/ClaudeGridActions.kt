@@ -32,6 +32,7 @@ import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.state.ClaudeGridState
 import dev.claudegrid.state.LayoutMode
 import dev.claudegrid.ui.ClaudeGridToolWindowFactory
+import dev.claudegrid.ui.GridWithBoard
 import dev.claudegrid.ui.SessionPane
 import com.intellij.util.ui.EmptyIcon
 import java.awt.datatransfer.StringSelection
@@ -72,6 +73,11 @@ class NewSessionAction : ClaudeGridAction() {
     }
 }
 
+/** Takes the button out of the title bar if there is no [room] for it beside the switch. Its shortcut is not affected. */
+private fun AnActionEvent.showIf(room: (GridWithBoard) -> Boolean) {
+    presentation.isVisible = !isFromActionToolbar || project?.let { ClaudeGridToolWindowFactory.host(it) }?.let(room) != false
+}
+
 /** Acts on the pane that has the focus. While the board has it or hides the panes that is none, and nothing must hit a pane by surprise. */
 abstract class FocusedPaneAction : ClaudeGridAction() {
     override fun update(e: AnActionEvent) {
@@ -79,6 +85,7 @@ abstract class FocusedPaneAction : ClaudeGridAction() {
         val at = e.getData(PlatformCoreDataKeys.CONTEXT_COMPONENT)
         val onBoard = at != null && SwingUtilities.getAncestorOfClass(BoardPanel::class.java, at) != null
         if (onBoard || e.project?.let { ClaudeGridToolWindowFactory.host(it) }?.gridVisible == false) e.presentation.isEnabled = false
+        e.showIf(GridWithBoard::showsPaneButtons)
     }
 }
 
@@ -154,12 +161,22 @@ class ToggleFavoriteAction : FocusedPaneAction() {
 }
 
 class FocusNextAction : ClaudeGridAction() {
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.showIf(GridWithBoard::showsGridButtons)
+    }
+
     override fun actionPerformed(e: AnActionEvent) {
         e.manager?.focusNext(1)
     }
 }
 
 class FocusPreviousAction : ClaudeGridAction() {
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.showIf(GridWithBoard::showsGridButtons)
+    }
+
     override fun actionPerformed(e: AnActionEvent) {
         e.manager?.focusNext(-1)
     }
@@ -178,6 +195,11 @@ class MovePaneBackwardAction : MovePaneAction(-1)
 
 abstract class LayoutAction(private val mode: LayoutMode) : DumbAwareToggleAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.showIf(GridWithBoard::showsGridButtons)
+    }
+
     override fun isSelected(e: AnActionEvent): Boolean = e.manager?.layout == mode
     override fun setSelected(e: AnActionEvent, state: Boolean) {
         if (state) e.manager?.layout = mode
@@ -488,7 +510,7 @@ class EnableBoardAction : DumbAwareToggleAction() {
     }
 }
 
-/** Only a shortcut; for the mouse there is the switch above the panes. See [dev.claudegrid.ui.GridWithBoard.toggleBoard]. */
+/** Only a shortcut; for the mouse there is the switch in the title bar. See [dev.claudegrid.ui.GridWithBoard.toggleBoard]. */
 class ToggleBoardAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) {

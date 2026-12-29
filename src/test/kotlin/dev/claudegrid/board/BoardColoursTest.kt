@@ -1,7 +1,9 @@
 package dev.claudegrid.board
 
+import com.intellij.ui.ColorUtil
 import dev.claudegrid.board.BoardColours.Companion.READABLE
 import dev.claudegrid.board.BoardColours.Companion.contrast
+import dev.claudegrid.ui.ViewSwitch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,6 +36,11 @@ class BoardColoursTest {
             }
         }
         assertTrue("$name: the main button", contrast(c.onAccent, c.accent) >= READABLE)
+        val mark = ViewSwitch.underVeil(c)
+        assertTrue("$name: the switch", contrast(c.onAccent, mark) >= READABLE)
+        if (!ColorUtil.isDark(c.panel)) {
+            assertTrue("$name: the switch in a window not in use", contrast(c.onAccent, ColorUtil.mix(mark, Color.WHITE, ViewSwitch.VEIL)) >= READABLE)
+        }
     }
 
     @Test
