@@ -69,6 +69,7 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
                 // Otherwise the buttons for the panes follow only after a moment.
                 ActivityTracker.getInstance().inc()
             }
+            override fun tasksChanged() = countWaiting()
             override fun focusRequested(session: ClaudeSession) {
                 if (!gridVisible) focusPane()
             }
@@ -189,11 +190,16 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         ToolWindowManager.getInstance(project).getToolWindow(ClaudeGridToolWindowFactory.ID)?.let { ClaudeGridToolWindowFactory.keepTitleBar(it, board.enabled) }
         switch.tell(view, roomForBoth = !narrow)
         switch.compact = width < JBUI.scale(MIN_NAMES)
+        countWaiting()
         val buttons = showsPaneButtons to showsGridButtons
         if (buttons != buttonsShown) ActivityTracker.getInstance().inc()
         buttonsShown = buttons
         revalidate()
         repaint()
+    }
+
+    private fun countWaiting() {
+        switch.waiting = if (board.enabled && !boardVisible) BoardTasks.getInstance(project).waiting().size else 0
     }
 
     /** The buttons for panes would only be in the way while the board hides the panes. */

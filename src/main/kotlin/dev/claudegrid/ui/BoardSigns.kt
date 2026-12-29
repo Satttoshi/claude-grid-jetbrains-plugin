@@ -61,7 +61,8 @@ class BoardSigns(private val project: Project) : Disposable {
     private fun mark(on: Boolean) {
         if (on == marked) return
         val window = ToolWindowManager.getInstance(project).getToolWindow(ClaudeGridToolWindowFactory.ID) ?: return
-        window.setIcon(icon.getInfoIcon(on))
+        // The blue one cannot be seen on the icon of an active tool window.
+        window.setIcon(icon.getWarningIcon(on))
         marked = on
     }
 

@@ -22,6 +22,7 @@ import java.awt.Dimension
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.event.ItemEvent
+import java.awt.geom.Ellipse2D
 import java.awt.geom.Path2D
 import java.awt.geom.RoundRectangle2D
 import javax.swing.ButtonGroup
@@ -75,6 +76,14 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
             if (field == value) return
             field = value
             revalidate()
+            repaint()
+        }
+
+    /** How many tasks wait for the user on the board while it is not seen. */
+    var waiting = 0
+        set(value) {
+            if (field == value) return
+            field = value
             repaint()
         }
 
@@ -182,7 +191,8 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
 
         /** The shortcut is looked up every time, since the user can change it. */
         override fun getToolTipText(): String? {
-            val means = super.getToolTipText() ?: return null
+            var means = super.getToolTipText() ?: return null
+            if (stands == GridView.BOARD && waiting > 0) means += if (waiting == 1) ". One task waits for you" else ". $waiting tasks wait for you"
             val key = if (stands == GridView.BOARD) KeymapUtil.getFirstKeyboardShortcutText("ClaudeGrid.ToggleBoard") else ""
             return if (key.isEmpty()) means else "$means ($key)"
         }
@@ -205,6 +215,8 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
             val space = JBUI.scale(7)
             val x = (width - icon - if (compact) 0 else space + metrics.stringWidth(text)) / 2
             drawIcon(g2, x.toDouble(), (height - icon) / 2.0, icon / 16.0)
+            if (stands == GridView.BOARD && waiting > 0) drawSign(g2, x + icon.toDouble(), (height - icon) / 2.0, if (getModel().isRollover) colours.hover else colours.ground)
+            g2.color = if (marked) colours.onAccent else if (isEnabled) colours.text else colours.quiet
             if (!compact) g2.drawString(text, x + icon + space, (height - metrics.height) / 2 + metrics.ascent)
             if (isFocusOwner) {
                 g2.color = if (marked) colours.onAccent else colours.link
@@ -213,6 +225,15 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
                 g2.drawRoundRect(inset, inset, width - 2 * inset - 1, height - 2 * inset - 1, arc - inset, arc - inset)
             }
             g2.dispose()
+        }
+
+        /** The same as on the icon of the tool window, with a rim that keeps it apart from what is [below]. */
+        private fun drawSign(g: Graphics2D, x: Double, y: Double, below: Color) {
+            for ((colour, size) in listOf(below to SIGN + 3, JBUI.CurrentTheme.IconBadge.WARNING to SIGN)) {
+                val across = JBUI.scale(size).toDouble()
+                g.color = colour
+                g.fill(Ellipse2D.Double(x - across / 2, y - across / 2 + JBUI.scale(1), across, across))
+            }
         }
 
         /** On a field of 16 by 16, in the colour of the text beside it. */
@@ -242,6 +263,7 @@ class ViewSwitch(private val moves: () -> Boolean, private val choose: (GridView
         private const val GAP = 2
         private const val ARC = 11
         private const val ICON = 16
+        private const val SIGN = 7
 
         /** In milliseconds. */
         private const val MOVE_TIME = 260
