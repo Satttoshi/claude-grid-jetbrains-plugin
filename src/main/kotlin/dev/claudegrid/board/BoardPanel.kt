@@ -48,7 +48,7 @@ class BoardPanel(
     private val board = BoardManager.getInstance(project)
     private val tasks = BoardTasks.getInstance(project)
     private val publisher get() = project.messageBus.syncPublisher(ClaudeGridListener.TOPIC)
-    private var look = BoardLook.ofTheme()
+    private var look = BoardLook.of(colours())
     private var browser: BoardBrowser? = null
 
     /** The page is drawn and listens. */
@@ -68,7 +68,7 @@ class BoardPanel(
     private val loading = Timer(LOADING_DELAY) { if (!ready) add(line("Loading the board…"), BorderLayout.NORTH).also { revalidate() } }
 
     init {
-        background = BoardColours.ofTheme().panel
+        background = colours().panel
         val browsers = BoardBrowsers.getInstance()
         val whyNot = if (browsers == null) BoardBrowsers.MISSING else browsers.whyNot()
         if (browsers == null || whyNot != null) {
@@ -181,7 +181,12 @@ class BoardPanel(
 
     private fun followTasks() {
         project.messageBus.connect(this).subscribe(ClaudeGridListener.TOPIC, object : ClaudeGridListener {
-            override fun tasksChanged() = tellTasks()
+            override fun tasksChanged() {
+                // The colours are read together with the list.
+                updateLook()
+                tellTasks()
+            }
+
             override fun paneEntered(session: ClaudeSession) {
                 if (System.currentTimeMillis() - leftAt > LEAVE_TIME) tasks.taskOf(session)?.let(::choose)
             }
@@ -213,11 +218,13 @@ class BoardPanel(
         connection.subscribe(UISettingsListener.TOPIC, UISettingsListener { updateLook() })
     }
 
+    private fun colours() = BoardColours.ofTheme().with(tasks.colours)
+
     private fun updateLook() {
-        val now = BoardLook.ofTheme()
+        val now = BoardLook.of(colours())
         if (now == look) return
         look = now
-        background = BoardColours.ofTheme().panel
+        background = colours().panel
         browser?.setBackground(background)
         tell("look") { add("look", look) }
     }

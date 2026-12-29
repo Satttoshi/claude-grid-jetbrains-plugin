@@ -29,6 +29,7 @@ import dev.claudegrid.session.SessionStatus
 import dev.claudegrid.session.WorkerSpec
 import dev.claudegrid.state.BoardTaskState
 import dev.claudegrid.state.ClaudeGridState
+import java.awt.Color
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -82,6 +83,9 @@ class BoardTasks(private val project: Project) : Disposable {
 
     /** Whether the list was read. Until then there is nothing to show, not even that there are no tasks. */
     val isLoaded: Boolean get() = known != null
+
+    /** The project's own, for the theme of the IDE. */
+    val colours: Map<String, Color> get() = known?.settings?.colours(BoardColours.isDark()).orEmpty()
 
     // --- Reading ---
 

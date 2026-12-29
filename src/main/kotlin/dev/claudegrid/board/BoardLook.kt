@@ -41,6 +41,13 @@ class BoardColours(
     val good = readable(good, *behind)
     val bad = readable(bad, *behind)
 
+    /** With the colours a project has [own] ones for. They have to be readable as well. */
+    fun with(own: Map<String, Color>) = if (own.isEmpty()) this else BoardColours(
+        own["panel"] ?: panel, own["ground"] ?: ground, own["line"] ?: line, own["text"] ?: text, own["quiet"] ?: quiet,
+        own["accent"] ?: accent, own["on-accent"] ?: onAccent, own["link"] ?: link, own["good"] ?: good, own["bad"] ?: bad,
+        own["hover"] ?: hover,
+    )
+
     /** By the names the page knows, see `COLOURS` in board/src/bridge.ts. */
     fun byName(): Map<String, Color> = mapOf(
         "ground" to ground, "panel" to panel, "line" to line, "text" to text, "quiet" to quiet, "accent" to accent,
@@ -100,10 +107,10 @@ class BoardColours(
 
 /** What the page needs to look like the IDE around it (`Look` in board/src/bridge.ts). */
 object BoardLook {
-    fun ofTheme(): JsonObject = JsonObject().apply {
+    fun of(colours: BoardColours): JsonObject = JsonObject().apply {
         val font = JBFont.label()
         addProperty("dark", BoardColours.isDark())
-        add("colours", JsonObject().apply { BoardColours.ofTheme().byName().forEach { (name, colour) -> addProperty(name, "#" + ColorUtil.toHex(colour)) } })
+        add("colours", JsonObject().apply { colours.byName().forEach { (name, colour) -> addProperty(name, "#" + ColorUtil.toHex(colour)) } })
         addProperty("font", font.family)
         addProperty("mono", EditorColorsManager.getInstance().globalScheme.editorFontName)
         // The browser follows the zoom of the IDE by itself.

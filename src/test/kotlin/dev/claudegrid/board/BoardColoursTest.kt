@@ -51,6 +51,14 @@ class BoardColoursTest {
     }
 
     @Test
+    fun `a project can have colours of its own, which are readable as well`() {
+        val own = themes.getValue("Dark").with(mapOf("accent" to colour("aa3377"), "text" to colour("202020")))
+        assertEquals(colour("aa3377"), own.accent)
+        assertEquals(themes.getValue("Dark").ground, own.ground)
+        assertTrue(contrast(own.text, own.panel) >= READABLE)
+    }
+
+    @Test
     fun `colours that are good stay as they are`() {
         assertEquals(colour("dfe1e5"), themes.getValue("Dark").text)
         assertEquals(colour("1e1f22"), themes.getValue("Dark").ground)

@@ -314,7 +314,11 @@ class BoardTest : BasePlatformTestCase() {
     }
 
     private fun FakeBrowser.last(what: String) = told.last { it["is"].asString == what }
-    private fun FakeBrowser.task() = last("state").getAsJsonObject("state").getAsJsonArray("tasks").single().asJsonObject
+    private fun FakeBrowser.task(): JsonObject {
+        // What was read before the page was made is already in its first picture and not told again.
+        val state = told.lastOrNull { it["is"].asString == "state" }?.getAsJsonObject("state") ?: BoardTasks.getInstance(project).picture()!!
+        return state.getAsJsonArray("tasks").single().asJsonObject
+    }
 
     /** What the user does with the only task. */
     private fun FakeBrowser.act(what: String): JsonObject {
@@ -331,6 +335,16 @@ class BoardTest : BasePlatformTestCase() {
         page.act("accept").let { assertEquals(false to "There is nothing to accept yet.", it["ok"].asBoolean to it["error"].asString) }
         val before = page.told.map { it["is"].asString }
         assertEquals("the page knows the change before it gets the answer", "answer", before.last())
+    }
+
+    fun `test the colours of the project are used as soon as they are read`() {
+        val page = pageWith("## Garden\n\n- [ ] Water the roses\n")
+        fun accent() = page.last("look").getAsJsonObject("look").getAsJsonObject("colours")["accent"].asString.lowercase()
+        assertFalse(accent() == "#aa3377")
+        Files.writeString(root.resolve(".claude-grid/board.json"), """{"colours":{"dark":{"accent":"#aa3377"},"light":{"accent":"#aa3377"}}}""")
+        BoardTasks.getInstance(project).refresh()
+        settle()
+        assertEquals("#aa3377", accent())
     }
 
     fun `test a task and its pane know each other`() {
