@@ -52,15 +52,19 @@ Open the grid via Tools → Open Claude Grid or the "Claude Grid" tool window on
 
 ## Task board
 
-Switch on "Task Board" in the ⋮ menu of the tool window. The setting belongs to the project and is off by default. The board then sits to the right of the panes; drag the line between them to change its width. In a narrow window its button switches between panes and board.
+Switch on "Task Board" in the ⋮ menu of the tool window. The setting belongs to the project and is off by default. A large switch at the top then chooses what the tool window shows: **Grid** (only the panes), **Both** (the board to the right of the panes; drag the line between them to change its width) or **Board** (only the board). A narrow window has room for one of them.
 
-This is a preview of how it looks and feels: the tasks are invented, no agent is started and nothing is saved except what you have typed and which task is open.
+This is a preview of how it looks and feels: the tasks are invented, no agent is started and nothing is saved except what you have typed, which task is open and your own buttons.
 
 | Key | On the board |
 | --- | --- |
 | `Up` / `Down` | Choose a task |
 | `Enter` | Do its next step: approve, start, answer, accept |
 | `Escape` | Go back to the pane you came from |
+
+Rest the pointer on a symbol to read what it means. The list of categories beside a new idea has an entry to add one, and a cross to remove one together with its tasks.
+
+A finished task can have buttons of your own next to "Send back": "+ Button" asks for a name and a prompt, for example "Submit" and `/submit`. The button then opens a field for anything you want to add, and sends both to the agent that worked on the task. Your buttons belong to the project but are kept on your computer only; the board never takes them from a file in the repository.
 
 The board needs the IDE's built-in browser (JCEF). Without it the grid works as before, and the board says why it is not there.
 
