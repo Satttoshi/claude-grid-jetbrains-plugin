@@ -57,6 +57,15 @@ class GridState : BaseState() {
     var agentControl by property(false)
     /** How many sessions started through the grid API may be active at once, if the caller asks for parallel work. */
     var maxParallel by property(ClaudeGridState.DEFAULT_MAX_PARALLEL)
+    /** The user has switched on the board (package board) for this project. */
+    var board by property(false)
+    var boardShown by property(true)
+    /** In unscaled pixels. */
+    var boardWidth by property(ClaudeGridState.DEFAULT_BOARD_WIDTH)
+    /** The key of the task that is open on the board. */
+    var boardOpen by string()
+    /** What was typed on the board but not sent yet, by the name of the field. */
+    var boardDrafts by map<String, String>()
 }
 
 /** Per-project, stored in the workspace file (not shared via VCS). */
@@ -71,6 +80,8 @@ class ClaudeGridState : SimplePersistentStateComponent<GridState>(GridState()) {
         const val MAX_CLOSED_IN_MENU = 20
 
         const val DEFAULT_MAX_PARALLEL = 3
+
+        const val DEFAULT_BOARD_WIDTH = 400
 
         /** The highest limit the menu offers for parallel agent sessions. */
         const val MAX_PARALLEL = 8

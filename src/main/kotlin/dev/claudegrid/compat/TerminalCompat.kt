@@ -143,5 +143,6 @@ class ClaudeGridTerminalAllowedActions : TerminalAllowedActionsProvider {
         "ClaudeGrid.MovePaneBackward",
         "ClaudeGrid.OpenGrid",
         "ClaudeGrid.ReopenClosed",
+        "ClaudeGrid.ToggleBoard",
     )
 }

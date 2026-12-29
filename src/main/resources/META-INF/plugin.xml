@@ -26,6 +26,7 @@
 
     <depends>com.intellij.modules.platform</depends>
     <depends>org.jetbrains.plugins.terminal</depends>
+    <depends optional="true" config-file="claude-grid-jcef.xml">com.intellij.modules.jcef</depends>
 
     <extensions defaultExtensionNs="com.intellij">
         <toolWindow id="Claude Grid" anchor="right" icon="/icons/claudeGrid.svg"
@@ -132,7 +133,17 @@
         <group id="ClaudeGrid.ParallelLimit" class="dev.claudegrid.actions.ParallelLimitGroup" popup="true"
                text="Sessions Agents Can Run at Once"
                description="Limit for the sessions that agents and connected tools start in this project; your own sessions do not count"/>
+        <action id="ClaudeGrid.EnableBoard" class="dev.claudegrid.actions.EnableBoardAction"
+                text="Task Board"
+                description="A board beside the panes: write down ideas, approve them, and follow the agents that work on them"/>
+        <action id="ClaudeGrid.ToggleBoard" class="dev.claudegrid.actions.ToggleBoardAction"
+                text="Show Task Board" description="Show or hide the board beside the panes"
+                icon="/icons/board.svg">
+            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift B"/>
+        </action>
         <group id="ClaudeGrid.AgentMenu">
+            <reference ref="ClaudeGrid.EnableBoard"/>
+            <separator/>
             <reference ref="ClaudeGrid.ToggleAgentControl"/>
             <reference ref="ClaudeGrid.ParallelLimit"/>
             <reference ref="ClaudeGrid.ConnectExternalTool"/>
@@ -164,6 +175,7 @@
             <reference ref="ClaudeGrid.FocusNext"/>
             <separator/>
             <reference ref="ClaudeGrid.ToggleAgentControl"/>
+            <reference ref="ClaudeGrid.ToggleBoard"/>
         </group>
     </actions>
 </idea-plugin>

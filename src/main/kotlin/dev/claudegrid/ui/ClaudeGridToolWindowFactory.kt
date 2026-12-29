@@ -13,9 +13,9 @@ import com.intellij.ui.content.ContentFactory
 class ClaudeGridToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val content = ContentFactory.getInstance().createContent(null, null, false).apply { isCloseable = false }
-        val grid = GridPanel.create(project, content)
-        content.component = grid
-        content.setPreferredFocusedComponent { grid.preferredFocusTarget() ?: grid }
+        val host = GridWithBoard.create(project, content)
+        content.component = host
+        content.setPreferredFocusedComponent { host.preferredFocusTarget() }
         toolWindow.contentManager.addContent(content)
         val group = ActionManager.getInstance().getAction("ClaudeGrid.Toolbar") as ActionGroup
         toolWindow.setTitleActions(listOf(group))
@@ -29,6 +29,11 @@ class ClaudeGridToolWindowFactory : ToolWindowFactory, DumbAware {
         fun show(project: Project, then: Runnable? = null) {
             ToolWindowManager.getInstance(project).getToolWindow(ID)?.activate(then, true)
         }
+
+        /** What the tool window shows, or null if it has not been opened yet. */
+        fun host(project: Project): GridWithBoard? =
+            ToolWindowManager.getInstance(project).getToolWindow(ID)?.contentManagerIfCreated?.contents
+                ?.firstNotNullOfOrNull { it.component as? GridWithBoard }
 
         /** Shows the tool window without taking the focus from what the user is doing. */
         fun reveal(project: Project) {

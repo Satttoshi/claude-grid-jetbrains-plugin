@@ -39,6 +39,9 @@ interface ClaudeGridListener {
     /** The user changed how many agent sessions may be active at once. */
     fun maxParallelChanged() {}
 
+    /** The board was switched on or off, or shown or hidden. */
+    fun boardChanged() {}
+
     /** Move keyboard focus to this session's terminal. */
     fun focusRequested(session: ClaudeSession) {}
 

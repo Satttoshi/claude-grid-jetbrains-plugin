@@ -1,0 +1,174 @@
+package dev.claudegrid.board
+
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.testFramework.replaceService
+import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.UIUtil
+import dev.claudegrid.session.ClaudeSessionManager
+import dev.claudegrid.session.ConversationTracker
+import dev.claudegrid.session.FakeTerminal
+import dev.claudegrid.state.ClaudeGridState
+import dev.claudegrid.ui.GridPanel
+import dev.claudegrid.ui.GridWithBoard
+
+/** The board beside the panes. */
+class BoardTest : BasePlatformTestCase() {
+    private lateinit var manager: ClaudeSessionManager
+    private lateinit var board: BoardManager
+    private lateinit var browsers: FakeBrowsers
+
+    private val grid get() = UIUtil.findComponentOfType(host, GridPanel::class.java)!!
+    private val host by lazy { GridWithBoard.create(project, testRootDisposable) }
+
+    override fun setUp() {
+        super.setUp()
+        manager = ClaudeSessionManager.getInstance(project)
+        manager.terminalFactory = { _, workDir, name, env -> FakeTerminal(workDir, name, env) }
+        board = BoardManager.getInstance(project)
+        use(FakeBrowsers())
+    }
+
+    override fun tearDown() {
+        try {
+            ClaudeGridState.getInstance(project).state.apply { board = false; boardShown = true; boardOpen = null; boardDrafts = mutableMapOf(); boardWidth = 400 }
+            manager.sessions.toList().forEach { ConversationTracker.forget(it.id); manager.close(it) }
+            manager.clearClosed()
+        } finally {
+            super.tearDown()
+        }
+    }
+
+    private fun use(fake: FakeBrowsers) {
+        browsers = fake
+        ApplicationManager.getApplication().replaceService(BoardBrowsers::class.java, fake, testRootDisposable)
+    }
+
+    private fun size(width: Int) {
+        host.setBounds(0, 0, width, 600)
+        host.doLayout()
+    }
+
+    fun `test nothing happens until the user switches it on`() {
+        size(1200)
+        assertFalse(board.enabled)
+        assertFalse(host.boardVisible)
+        assertEquals(1200, grid.width)
+        assertEmpty(browsers.made)
+
+        board.enabled = true
+        host.doLayout()
+        assertTrue(host.boardVisible)
+        assertSize(1, browsers.made)
+        assertEquals(1200 - 400 - 6, grid.width)
+
+        board.enabled = false
+        host.doLayout()
+        assertFalse(host.boardVisible)
+        assertTrue(browsers.made.single().disposed)
+        assertEquals(1200, grid.width)
+    }
+
+    fun `test a hidden board keeps its page and starts no second one`() {
+        board.enabled = true
+        size(1200)
+        host.toggleBoard(byKey = false)
+        assertFalse(host.boardVisible)
+        assertFalse(board.shown)
+        host.toggleBoard(byKey = false)
+        assertTrue(host.boardVisible)
+        assertFalse(browsers.made.single().disposed)
+    }
+
+    fun `test a board that was hidden starts no browser`() {
+        board.enabled = true
+        board.shown = false
+        size(1200)
+        assertEmpty(browsers.made)
+    }
+
+    fun `test in a narrow window the button switches between panes and board`() {
+        val session = manager.createSession()
+        board.enabled = true
+        size(1200)
+        size(500)
+        assertFalse("the panes stay in front", host.boardVisible)
+        assertTrue(grid.isVisible)
+
+        host.toggleBoard(byKey = false)
+        assertTrue(host.boardVisible)
+        assertFalse(grid.isVisible)
+        host.toggleBoard(byKey = false)
+        assertFalse(host.boardVisible)
+        assertTrue(grid.isVisible)
+        assertFalse((session.terminal as FakeTerminal).disposed)
+
+        size(1200)
+        assertTrue("there is room again", host.boardVisible && grid.isVisible)
+        assertSize(1, browsers.made)
+    }
+
+    fun `test a pane that is asked for comes to the front of a narrow window`() {
+        manager.createSession()
+        manager.createSession()
+        board.enabled = true
+        size(500)
+        host.showBoard(focus = false)
+        assertFalse(grid.isVisible)
+        manager.focusNext(1)
+        assertTrue(grid.isVisible)
+    }
+
+    fun `test the board leaves room for the panes`() {
+        board.enabled = true
+        board.width = 5000
+        size(1000)
+        assertEquals(360, grid.width)
+    }
+
+    fun `test what was typed and the open task are kept`() {
+        board.enabled = true
+        size(1200)
+        val page = browsers.made.single()
+        page.say("""{"version":1,"do":"draft","name":"idea","text":"Show the moon"}""")
+        page.say("""{"version":1,"do":"open","key":"t31"}""")
+        assertEquals(mapOf("idea" to "Show the moon"), board.drafts)
+        assertEquals("t31", board.open)
+
+        board.enabled = false
+        board.enabled = true
+        assertTrue(browsers.made.last().page.contains(""""drafts":{"idea":"Show the moon"},"open":"t31""""))
+
+        browsers.made.last().say("""{"version":1,"do":"draft","name":"idea","text":""}""")
+        assertEmpty(board.drafts.entries)
+    }
+
+    fun `test the page hears nothing before it is ready, then how it looks and whether it is seen`() {
+        board.enabled = true
+        size(1200)
+        val page = browsers.made.single()
+        assertEmpty(page.told)
+        page.say("""{"version":1,"do":"ready"}""")
+        assertEquals(listOf("look", "seen"), page.told.map { it["is"].asString })
+    }
+
+    fun `test messages of another version or that are none are ignored`() {
+        board.enabled = true
+        size(1200)
+        val page = browsers.made.single()
+        page.say("""{"version":2,"do":"open","key":"t31"}""")
+        page.say("nonsense")
+        assertNull(board.open)
+    }
+
+    fun `test without a browser the board says why`() {
+        use(FakeBrowsers(whyNot = "No browser here."))
+        board.enabled = true
+        size(1200)
+        assertTrue(host.boardVisible)
+        assertEquals("No browser here.", UIUtil.findComponentsOfType(host, JBLabel::class.java).single { it.text == "No browser here." }.text)
+        assertEmpty(browsers.made)
+        Disposer.dispose(host)
+    }
+}

@@ -1,0 +1,7 @@
+<!-- Loaded only in an IDE that has the browser plugin (JCEF); without it there is no BoardBrowsers service. -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <applicationService serviceInterface="dev.claudegrid.board.BoardBrowsers"
+                            serviceImplementation="dev.claudegrid.compat.JcefBoardBrowsers"/>
+    </extensions>
+</idea-plugin>
