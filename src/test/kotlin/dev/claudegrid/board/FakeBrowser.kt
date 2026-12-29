@@ -21,6 +21,13 @@ class FakeBrowser(val page: String, private val hear: (String) -> Unit) : BoardB
         told += JsonParser.parseString(script.substringAfter("(").removeSuffix(")")).asJsonObject
     }
 
+    var redrawn = 0
+        private set
+
+    override fun redraw() {
+        redrawn++
+    }
+
     fun say(json: String) = hear(json)
 
     override fun dispose() {

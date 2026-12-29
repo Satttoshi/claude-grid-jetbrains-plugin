@@ -14,6 +14,9 @@ interface BoardBrowser : Disposable {
 
     /** Runs [script] in the page. */
     fun run(script: String)
+
+    /** Draws all of it again. While the IDE is busy, it loses parts of what the browser has drawn. */
+    fun redraw()
 }
 
 /**

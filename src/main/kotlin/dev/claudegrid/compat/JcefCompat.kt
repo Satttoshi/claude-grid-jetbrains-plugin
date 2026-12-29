@@ -51,6 +51,8 @@ private class JcefBoardBrowser(background: Color, page: (send: String) -> String
 
     override fun run(script: String) = browser.cefBrowser.executeJavaScript(script, null, 0)
 
+    override fun redraw() = browser.cefBrowser.invalidate()
+
     override fun dispose() = Unit
 
     private companion object {

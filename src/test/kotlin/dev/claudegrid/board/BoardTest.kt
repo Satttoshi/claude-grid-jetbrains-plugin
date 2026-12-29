@@ -337,6 +337,13 @@ class BoardTest : BasePlatformTestCase() {
         assertEquals("the page knows the change before it gets the answer", "answer", before.last())
     }
 
+    fun `test everything is drawn again once a change has settled`() {
+        val page = pageWith("## Garden\n\n- [ ] Water the roses\n")
+        PlatformTestUtil.waitWithEventsDispatching("not drawn again", { page.redrawn == 1 }, 5)
+        page.act("approve")
+        PlatformTestUtil.waitWithEventsDispatching("not drawn again", { page.redrawn == 2 }, 5)
+    }
+
     fun `test the colours of the project are used as soon as they are read`() {
         val page = pageWith("## Garden\n\n- [ ] Water the roses\n")
         fun accent() = page.last("look").getAsJsonObject("look").getAsJsonObject("colours")["accent"].asString.lowercase()
@@ -382,8 +389,12 @@ class BoardTest : BasePlatformTestCase() {
         val page = pageWith("## Garden\n\n- [?] Water the roses <!-- 1 -->\n")
         assertEquals("check", page.task()["state"].asString)
         assertSize(1, BoardTasks.getInstance(project).waiting())
+        assertEquals("the board is seen", 0, host.switch.waiting)
+        host.show(GridView.PANES)
+        assertEquals(1, host.switch.waiting)
         page.act("accept")
         assertEmpty(BoardTasks.getInstance(project).waiting())
+        assertEquals(0, host.switch.waiting)
     }
 
     fun `test messages of another version or that are none are ignored`() {

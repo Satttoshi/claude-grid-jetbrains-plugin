@@ -67,6 +67,9 @@ class BoardPanel(
     /** Only for a browser that is slow to start; usually the page is there before it could be read. */
     private val loading = Timer(LOADING_DELAY) { if (!ready) add(line("Loading the board…"), BorderLayout.NORTH).also { revalidate() } }
 
+    /** After a change, when everything has reached its place: until then the old picture may still be seen in places. */
+    private val redraw = Timer(MOVE_TIME) { browser?.redraw() }.apply { isRepeats = false }
+
     init {
         background = colours().panel
         val browsers = BoardBrowsers.getInstance()
@@ -123,6 +126,7 @@ class BoardPanel(
     private fun hear(text: String) {
         val message = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull()
         if (message == null || message["version"]?.asInt != BoardPage.VERSION) return LOG.warn("The page of the board sent something unknown")
+        redraw.restart()
         fun word(name: String) = message[name]?.takeIf { it.isJsonPrimitive }?.asString
         // What has a number wants an answer.
         message["id"]?.let { id -> return tasks.ask(message) { refusal -> if (!gone) answer(id, refusal) } }
@@ -161,7 +165,9 @@ class BoardPanel(
     }
 
     private fun tell(what: String, more: JsonObject.() -> Unit = {}) {
-        if (ready) browser?.run(BoardPage.tell(JsonObject().apply { addProperty("is", what); more() }))
+        if (!ready) return
+        browser?.run(BoardPage.tell(JsonObject().apply { addProperty("is", what); more() }))
+        redraw.restart()
     }
 
     private fun answer(id: JsonElement, refusal: String?) = tell("answer") {
@@ -238,6 +244,7 @@ class BoardPanel(
     override fun dispose() {
         gone = true
         loading.stop()
+        redraw.stop()
         manager.questionsAnsweredOnBoard = false
         publisher.sessionPointedAt(null)
     }
@@ -249,6 +256,9 @@ class BoardPanel(
 
         /** In milliseconds. */
         const val LOADING_DELAY = 300
+
+        /** The longest movement of the page and a little more, in milliseconds. */
+        const val MOVE_TIME = 600
 
         /** How long it takes at most until the pane has the focus, in milliseconds. */
         const val LEAVE_TIME = 500L
