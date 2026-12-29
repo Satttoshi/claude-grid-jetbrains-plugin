@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { Ask, BoardState, Bridge, Look, Task } from './bridge';
+import type { Ask, BoardState, Bridge, Look, OwnButton, Task } from './bridge';
 import { Glide, LEAVE_TIME } from './Glide';
-import { BoardContext, Field, Places, titleOf, useDraft, type BoardTools, type Mode, type Shown } from './parts';
+import { BoardContext, Field, Places, titleOf, useBoard, useDraft, type BoardTools, type Mode, type Shown } from './parts';
 import { Row } from './Row';
+import { Tips, tip } from './Tips';
 
 const GROUPS: { name: string; states: Shown[] }[] = [
   { name: 'Waits for you', states: ['ask', 'check', 'stuck', 'leaving'] },
@@ -33,6 +34,7 @@ function arrange(tasks: Task[], patches: Record<string, Patch>) {
   }).filter((group) => group.entries.length > 0);
 }
 
+const count = (tasks: Task[]) => tasks.reduce<Record<string, number>>((all, { place }) => ({ ...all, [place]: (all[place] ?? 0) + 1 }), {});
 const sleep = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
 const without = <T,>(all: Record<string, T>, key: string) => Object.fromEntries(Object.entries(all).filter(([name]) => name !== key));
 const titleButton = (key: string) => document.querySelector<HTMLElement>(`[data-glide="${CSS.escape(key)}"] .title`);
@@ -47,6 +49,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
   const [patches, setPatches] = useState<Record<string, Patch>>({});
   const [troubles, setTroubles] = useState<Record<string, string>>({});
   const [news, setNews] = useState('');
+  const [buttons, showButtons] = useState(first.buttons);
   const [where, setWhere] = useState<'idea' | 'list' | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const still = useStill(look);
@@ -153,14 +156,21 @@ export function Board({ bridge }: { bridge: Bridge }) {
     if (opens) bridge.tell({ do: 'show', key, focus: false });
   }, [bridge, choose, open]);
 
+  const setButtons = useCallback((all: OwnButton[]) => {
+    showButtons(all);
+    bridge.tell({ do: 'buttons', buttons: all });
+  }, [bridge]);
+
   const mode = (open && modes[open]) || null;
   const setMode = useCallback((next: Mode | null) => {
     if (open) setModes((all) => (next ? { ...all, [open]: next } : without(all, open)));
   }, [open]);
 
+  useEffect(() => bridge.tell({ do: 'still', on: still }), [bridge, still]);
+
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, auto: state.auto, mode, setMode, act, step, toggle, tell: bridge.tell, ...drafts }),
-    [state.places, state.auto, mode, setMode, act, step, toggle, bridge, drafts],
+    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, buttons, setButtons, mode, setMode, act, step, toggle, tell: bridge.tell, ask: bridge.ask, ...drafts }),
+    [state.places, state.tasks, state.auto, buttons, setButtons, mode, setMode, act, step, toggle, bridge, drafts],
   );
 
   const keys = (event: KeyboardEvent<HTMLElement>) => {
@@ -220,6 +230,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
           <span className="done">{state.done} done</span>
         </footer>
         <p className="unseen" aria-live="polite">{news}</p>
+        <Tips on={groups} />
       </main>
     </BoardContext>
   );
@@ -231,11 +242,11 @@ function Bar({ state, setAuto }: { state: BoardState; setAuto: (on: boolean) => 
   const { active, limit } = state.agents;
   return (
     <header className="bar">
-      <label>
+      <label {...tip('Auto mode', 'Approved tasks start by themselves as soon as an agent is free.')}>
         <input type="checkbox" role="switch" checked={state.auto} onChange={(event) => setAuto(event.target.checked)} />
         Auto mode
       </label>
-      <span className="agents">
+      <span className="agents" {...tip('Agents', 'Each dot is an agent that can work at the same time. A filled one is at work.')}>
         <span aria-hidden="true">{Array.from({ length: limit }, (_, at) => <i key={at} className={at < active ? 'on' : ''} />)}</span>
         {active} of {limit} {limit === 1 ? 'agent' : 'agents'}
       </span>
@@ -244,10 +255,10 @@ function Bar({ state, setAuto }: { state: BoardState; setAuto: (on: boolean) => 
 }
 
 function Composer({ bridge }: { bridge: Bridge }) {
+  const { places } = useBoard();
   const [text, setText] = useDraft('idea');
   const [trouble, setTrouble] = useState('');
   const [wanted, setWanted] = useState('');
-  const places = bridge.first.state.places;
   const place = places.includes(wanted) ? wanted : (places[0] ?? '');
   const field = useRef<HTMLDivElement>(null);
   const add = async (approve: boolean) => {
@@ -279,7 +290,7 @@ function Composer({ bridge }: { bridge: Bridge }) {
 /** A task whose answer was not sent yet shows it again. */
 const startModes = (drafts: Record<string, string>) => Object.fromEntries(Object.keys(drafts).flatMap((name): [string, Mode][] => {
   const [kind, key] = name.split(' ');
-  return key && (kind === 'reply' || kind === 'edit') ? [[key, kind]] : [];
+  return key && kind && (kind === 'reply' || kind === 'edit' || kind.startsWith('own:')) ? [[key, kind as Mode]] : [];
 }));
 
 /** The plugin keeps what is typed. It hears of it after a short pause, and before the page can disappear. */

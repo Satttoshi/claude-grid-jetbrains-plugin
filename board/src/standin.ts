@@ -4,14 +4,14 @@ import type { Answer, Ask, BoardState, Bridge, First, FromPlugin, Look, Question
 const DARK: Look = {
   dark: true, still: false, size: 13, font: 'Inter', mono: 'JetBrains Mono',
   colours: {
-    ground: '#1e1f22', panel: '#2b2d30', line: '#43454a', text: '#dfe1e5', quiet: '#a3a6ae', accent: '#3574f0', 'on-accent': '#ffffff',
+    ground: '#1e1f22', panel: '#2b2d30', line: '#43454a', text: '#dfe1e5', quiet: '#a7aab2', accent: '#3871e1', 'on-accent': '#ffffff',
     link: '#7ba6ff', good: '#73bd79', bad: '#f58a92', hover: '#3a3d42',
   },
 };
 const LIGHT: Look = {
   ...DARK, dark: false,
   colours: {
-    ground: '#ffffff', panel: '#f7f8fa', line: '#d3d5db', text: '#1f2024', quiet: '#5f636e', accent: '#3574f0', 'on-accent': '#ffffff',
+    ground: '#ffffff', panel: '#f7f8fa', line: '#d3d5db', text: '#1f2024', quiet: '#5f636e', accent: '#3871e1', 'on-accent': '#ffffff',
     link: '#2459c4', good: '#1f7a38', bad: '#c42f3f', hover: '#e9ebf0',
   },
 };
@@ -69,6 +69,19 @@ export function standIn(outer?: { first: Omit<First, 'state'>; tell: (tell: Tell
       next++;
       return null;
     }
+    if (ask.do === 'addPlace') {
+      if (state.places.some((place) => place.toLowerCase() === ask.name.toLowerCase())) return `There is already a category called ${ask.name}.`;
+      state.places.push(ask.name);
+      return null;
+    }
+    if (ask.do === 'removePlace') {
+      const inside = state.tasks.filter((task) => task.place === ask.name);
+      if (inside.some((task) => task.state !== 'idea' && task.state !== 'ready')) return `An agent has worked on a task in ${ask.name}. Accept it or put it back first.`;
+      if (state.places.length < 2) return 'One category has to stay.';
+      state.places = state.places.filter((place) => place !== ask.name);
+      state.tasks = state.tasks.filter((task) => !inside.includes(task));
+      return null;
+    }
     const task = state.tasks.find((one) => one.key === ask.key);
     if (!task) return 'This task is no longer in the list.';
     switch (ask.do) {
@@ -112,7 +125,7 @@ export function standIn(outer?: { first: Omit<First, 'state'>; tell: (tell: Tell
 
   const look = wanted.get('look') === 'light' ? LIGHT : DARK;
   return {
-    first: { look, drafts: {}, open: null, ...outer?.first, state: picture() },
+    first: { look, drafts: {}, open: null, buttons: wanted.has('buttons') ? [{ id: 'b1', name: 'Submit', prompt: '/submit' }] : [], ...outer?.first, state: picture() },
     ask: (ask) => new Promise<Answer>((resolve) => setTimeout(() => {
       const error = change(ask);
       if (!error) publish();

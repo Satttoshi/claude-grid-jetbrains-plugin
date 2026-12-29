@@ -4,7 +4,14 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import dev.claudegrid.session.ClaudeGridListener
+import dev.claudegrid.state.BoardButtonState
 import dev.claudegrid.state.ClaudeGridState
+
+/**
+ * A button of the user for finished tasks: it sends a prompt to the agent that has worked on the task. It is never read from
+ * the project, so that no repository can bring one.
+ */
+data class OwnButton(val id: String, val name: String, val prompt: String)
 
 /** The board of a project: whether there is one, and what it has to remember. Kept in the workspace file. */
 @Service(Service.Level.PROJECT)
@@ -29,6 +36,18 @@ class BoardManager(private val project: Project) {
             changed()
         }
 
+    /** When it is shown, it has the whole tool window instead of the place beside the panes. */
+    var alone: Boolean
+        get() = state.boardAlone
+        set(value) {
+            if (state.boardAlone == value) return
+            state.boardAlone = value
+            changed()
+        }
+
+    /** The user does not want anything to move. Known once the page has asked the system; until then nothing moves either. */
+    var still = true
+
     /** In unscaled pixels. */
     var width: Int
         get() = state.boardWidth
@@ -49,6 +68,14 @@ class BoardManager(private val project: Project) {
     fun saveDraft(field: String, text: String) {
         state.boardDrafts = HashMap(state.boardDrafts).also { if (text.isEmpty()) it.remove(field) else it[field] = text }
     }
+
+    var buttons: List<OwnButton>
+        get() = state.boardButtons.mapNotNull { OwnButton(it.id ?: return@mapNotNull null, it.name.orEmpty(), it.prompt.orEmpty()) }
+        set(value) {
+            state.boardButtons = value.mapTo(mutableListOf()) { button ->
+                BoardButtonState().apply { id = button.id; name = button.name; prompt = button.prompt }
+            }
+        }
 
     private fun changed() = project.messageBus.syncPublisher(ClaudeGridListener.TOPIC).boardChanged()
 

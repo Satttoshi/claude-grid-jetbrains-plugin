@@ -52,6 +52,16 @@ export interface Look {
   still: boolean;
 }
 
+/**
+ * A button of the user for finished tasks: it sends a prompt to the agent that has worked on the task. The plugin keeps
+ * them on this computer and never reads them from the project, so that no repository can bring one.
+ */
+export interface OwnButton {
+  id: string;
+  name: string;
+  prompt: string;
+}
+
 /** What the page needs before it draws anything, so that its first picture is the right one. */
 export interface First {
   look: Look;
@@ -59,6 +69,7 @@ export interface First {
   /** Texts somebody was typing, by the name of their field. */
   drafts: Record<string, string>;
   open: string | null;
+  buttons: OwnButton[];
 }
 
 /** Changes something; the plugin may refuse. */
@@ -68,12 +79,17 @@ export type Ask =
   | { do: 'approve' | 'unapprove' | 'remove' | 'start' | 'accept' | 'back'; key: string }
   | { do: 'reply'; key: string; message: string }
   | { do: 'answer'; key: string; answers: Record<string, string> }
-  | { do: 'auto'; on: boolean };
+  | { do: 'auto'; on: boolean }
+  /** Removing a category removes its tasks as well. */
+  | { do: 'removePlace'; name: string }
+  | { do: 'addPlace'; name: string };
 
 /** Needs no answer. */
 export type Tell =
   /** The page is drawn and hears what the plugin says. */
   | { do: 'ready' }
+  /** The user does not want anything to move. Only the page can ask the system for that. */
+  | { do: 'still'; on: boolean }
   /** The pointer is on this task, or it is chosen with the keys: its pane lights up. */
   | { do: 'point'; key: string | null }
   /** Brings its pane to the front; `focus` puts the cursor there as well. */
@@ -81,7 +97,9 @@ export type Tell =
   /** Back to the pane the user came from. */
   | { do: 'leave' }
   | { do: 'open'; key: string | null }
-  | { do: 'draft'; name: string; text: string };
+  | { do: 'draft'; name: string; text: string }
+  /** All of them, after the user has changed one. */
+  | { do: 'buttons'; buttons: OwnButton[] };
 
 export type Answer = { ok: true } | { ok: false; error: string };
 

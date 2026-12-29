@@ -1,16 +1,26 @@
-import { useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { Question, Task } from './bridge';
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { OwnButton, Question, Task } from './bridge';
 import { Button, Field, Glyph, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
+import { tip } from './Tips';
 
 const NAMES: Record<Shown, string> = {
   idea: 'Idea', ready: 'Approved', working: 'Working', ask: 'Has a question', check: 'Finished', stuck: 'Stuck', leaving: 'Accepted',
+};
+const MEANS: Record<Shown, string> = {
+  idea: 'No agent touches it before you approve it.',
+  ready: 'You want it, and it waits until you start it.',
+  working: 'An agent is on it right now.',
+  ask: 'The agent waits for your answer.',
+  check: 'The agent says it is done. Try it, then accept it or send it back.',
+  stuck: 'The agent cannot go on without your help.',
+  leaving: 'It is done.',
 };
 const STEPS: Partial<Record<Shown, string>> = { idea: 'Approve', ready: 'Start', check: 'Accept', ask: 'Answer', stuck: 'Answer' };
 
 export function Row({ task, state, open, trouble, point }: {
   task: Task; state: Shown; open: boolean; trouble: string | undefined; point: (key: string | null) => void;
 }) {
-  const { step, toggle } = useBoard();
+  const { auto, step, toggle } = useBoard();
   const title = titleOf(task.text);
   // An open question has its answers right below, so there is no step to take first.
   const name = state === 'ask' && task.permission ? 'Show' : open && (state === 'ask' || state === 'stuck') ? undefined : STEPS[state];
@@ -20,7 +30,10 @@ export function Row({ task, state, open, trouble, point }: {
       onPointerEnter={() => point(task.key)} onPointerLeave={() => point(null)}
     >
       <div className="head">
-        <Glyph state={state} />
+        <Glyph state={state} name={NAMES[state]} means={
+          state === 'ready' && auto ? 'It starts by itself as soon as an agent is free.'
+            : state === 'ask' && task.permission ? 'The agent asks to be allowed something. You decide that in its pane.' : MEANS[state]
+        } />
         <button type="button" className="title" aria-expanded={open} onClick={() => toggle(task.key)}>
           <span className="unseen">{NAMES[state]}: </span><Rich text={title} />
         </button>
@@ -39,9 +52,10 @@ export function Row({ task, state, open, trouble, point }: {
 }
 
 function Body({ task, state }: { task: Task; state: Shown }) {
-  const { act, auto, mode, setMode, tell } = useBoard();
+  const { act, auto, buttons, mode, setMode, tell } = useBoard();
   const { key } = task;
   const more = restOf(task.text);
+  const pressed = buttons.find(({ id }) => mode === `own:${id}`);
   const show = task.pane && <Button onClick={() => tell({ do: 'show', key, focus: true })}>Go to its pane</Button>;
   if (mode === 'edit' && (state === 'idea' || state === 'ready')) return <Editor task={task} />;
   return (
@@ -80,9 +94,16 @@ function Body({ task, state }: { task: Task; state: Shown }) {
       {(state === 'check' || state === 'leaving') && (
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
-          {mode === 'reply' ? <Reply task={task} hint="What is wrong or missing?" /> : (
-            <Buttons><Button onClick={() => setMode('reply')}>Send back</Button>{show}</Buttons>
-          )}
+          {mode === 'reply' ? <Reply task={task} hint="What is wrong or missing?" />
+            : pressed ? <Reply key={pressed.id} task={task} button={pressed} hint="Anything to add? Enter sends it" />
+              : mode?.startsWith('set:') ? <ButtonForm key={mode} id={mode.slice(4)} /> : (
+                <Buttons>
+                  <Button onClick={() => setMode('reply')}>Send back</Button>
+                  {buttons.map(({ id, name, prompt }) => <Button key={id} onClick={() => setMode(`own:${id}`)} {...tip(name, prompt)}>{name}</Button>)}
+                  {show}
+                  <Button className="bare" onClick={() => setMode('set:')} {...tip('A button of your own', 'It sends the agent a prompt you use often, such as /submit.')}>+ Button</Button>
+                </Buttons>
+              )}
         </>
       )}
       {state === 'stuck' && (
@@ -100,34 +121,91 @@ function Body({ task, state }: { task: Task; state: Shown }) {
 
 const Buttons = ({ children }: { children: ReactNode }) => <div className="buttons">{children}</div>;
 
-/** A message to the agent that has worked on it. */
-function Reply({ task, hint, children }: { task: Task; hint: string; children?: ReactNode }) {
+/** What a button of the user sends. A command such as `/submit` takes what follows on its own line. */
+const promptOf = ({ prompt }: OwnButton, more: string) => [prompt, more.trim()].filter(Boolean).join(/^\/\S+[^\n]*$/.test(prompt) ? ' ' : '\n\n');
+
+/** A message to the agent that has worked on it. A [button] of the user brings its prompt, so there is nothing to write. */
+function Reply({ task, hint, button, children }: { task: Task; hint: string; button?: OwnButton; children?: ReactNode }) {
   const { act, mode, setMode, writeDraft } = useBoard();
-  const name = `reply ${task.key}`;
+  const name = `${button ? `own:${button.id}` : 'reply'} ${task.key}`;
   const [text, setText] = useDraft(name);
   const send = async () => {
-    if (!text.trim()) return;
+    const message = button ? promptOf(button, text) : text;
+    if (!message.trim()) return;
     const was = mode;
     setMode(null);
-    if (await act({ do: 'reply', key: task.key, message: text }, 'working')) writeDraft(name, '');
+    if (await act({ do: 'reply', key: task.key, message }, 'working')) writeDraft(name, '');
     else setMode(was);
   };
   return (
     <>
-      <Field autoFocus={mode === 'reply'} aria-label={hint} placeholder={hint} value={text} onChange={(event) => setText(event.target.value)} send={send} />
+      {button && <p className="quiet">Sends <code>{button.prompt}</code></p>}
+      <Field autoFocus={mode !== null} aria-label={hint} placeholder={hint} value={text} onChange={(event) => setText(event.target.value)} send={send} />
       <Buttons>
-        <Button main disabled={!text.trim()} onClick={send}>Send</Button>
+        <Button main disabled={!button && !text.trim()} onClick={send}>{button?.name ?? 'Send'}</Button>
         {children ?? <Button onClick={() => setMode(null)}>Cancel</Button>}
+        {button && <Button className="bare" onClick={() => setMode(`set:${button.id}`)}>Change this button</Button>}
       </Buttons>
     </>
   );
 }
 
+/** Makes a button of the user, or changes the one with this [id]. */
+function ButtonForm({ id }: { id: string }) {
+  const { buttons, setButtons, setMode, writeDraft } = useBoard();
+  const old = buttons.find((button) => button.id === id);
+  const [name, setName] = useDraft(`button-name ${id}`, old?.name);
+  const [prompt, setPrompt] = useDraft(`button-prompt ${id}`, old?.prompt);
+  const [sure, setSure] = useState(false);
+  const field = useRef<HTMLDivElement>(null);
+  const complete = name.trim() && prompt.trim();
+  const close = () => {
+    writeDraft(`button-name ${id}`, '');
+    writeDraft(`button-prompt ${id}`, '');
+    setMode(null);
+  };
+  const save = () => {
+    if (!complete) return field.current?.querySelector<HTMLElement>(name.trim() ? 'textarea' : 'input')?.focus();
+    const made = { id: old?.id ?? Date.now().toString(36), name: name.trim(), prompt: prompt.trim() };
+    setButtons(old ? buttons.map((button) => (button === old ? made : button)) : [...buttons, made]);
+    close();
+  };
+  return (
+    <div className="form" ref={field}>
+      <label>
+        Name of the button
+        <input
+          autoFocus maxLength={24} spellCheck={false} placeholder="Submit" value={name} onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); save(); } }}
+        />
+      </label>
+      <label>
+        What it sends to the agent
+        <Field placeholder="/submit" value={prompt} onChange={(event) => setPrompt(event.target.value)} send={save} />
+      </label>
+      <Buttons>
+        <Button main disabled={!complete} onClick={save}>{old ? 'Save' : 'Add the button'}</Button>
+        <Button onClick={close}>Cancel</Button>
+        {old && (
+          <Button bad={sure} onBlur={() => setSure(false)} onClick={() => {
+            setSure(!sure);
+            if (!sure) return;
+            setButtons(buttons.filter((button) => button !== old));
+            close();
+          }}>{sure ? 'Delete this button?' : 'Delete'}</Button>
+        )}
+      </Buttons>
+      <p className="quiet">For every finished task in this project. Only you have it, it is not written into the project.</p>
+    </div>
+  );
+}
+
 function Editor({ task }: { task: Task }) {
-  const { act, setMode, writeDraft } = useBoard();
+  const { act, places, setMode, writeDraft } = useBoard();
   const name = `edit ${task.key}`;
   const [text, setText] = useDraft(name, task.text);
-  const [place, setPlace] = useState(task.place);
+  const [wanted, setWanted] = useState(task.place);
+  const place = places.includes(wanted) ? wanted : task.place;
   const close = () => {
     writeDraft(name, '');
     setMode(null);
@@ -141,7 +219,7 @@ function Editor({ task }: { task: Task }) {
       <Buttons>
         <Button main disabled={!text.trim()} onClick={save}>Save</Button>
         <Button onClick={close}>Cancel</Button>
-        <Places chosen={place} choose={setPlace} />
+        <Places chosen={place} choose={setWanted} />
       </Buttons>
     </>
   );

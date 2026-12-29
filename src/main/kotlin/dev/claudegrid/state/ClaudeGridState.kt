@@ -60,12 +60,23 @@ class GridState : BaseState() {
     /** The user has switched on the board (package board) for this project. */
     var board by property(false)
     var boardShown by property(true)
+    /** When it is shown, the board has the whole tool window instead of the place beside the panes. */
+    var boardAlone by property(false)
     /** In unscaled pixels. */
     var boardWidth by property(ClaudeGridState.DEFAULT_BOARD_WIDTH)
     /** The key of the task that is open on the board. */
     var boardOpen by string()
     /** What was typed on the board but not sent yet, by the name of the field. */
     var boardDrafts by map<String, String>()
+    /** The buttons the user has made for finished tasks. */
+    var boardButtons by list<BoardButtonState>()
+}
+
+/** A button of the board that sends [prompt] to the agent of a finished task. */
+class BoardButtonState : BaseState() {
+    var id by string()
+    var name by string()
+    var prompt by string()
 }
 
 /** Per-project, stored in the workspace file (not shared via VCS). */

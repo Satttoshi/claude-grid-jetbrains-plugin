@@ -1,13 +1,19 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type TextareaHTMLAttributes } from 'react';
-import type { Ask, Task, TaskState, Tell } from './bridge';
+import type { Answer, Ask, OwnButton, Task, TaskState, Tell } from './bridge';
+import { tip } from './Tips';
 
 /** How a task is shown: like its state, or on its way out because it was accepted. */
 export type Shown = TaskState | 'leaving';
-export type Mode = 'reply' | 'edit' | 'sure';
+/** `own:` and `set:` go with the id of a button of the user: it was pressed, or it is being changed. */
+export type Mode = 'reply' | 'edit' | 'sure' | `own:${string}` | `set:${string}`;
 
 export interface BoardTools {
   places: string[];
+  /** How many tasks a category has. */
+  counts: Record<string, number>;
   auto: boolean;
+  buttons: OwnButton[];
+  setButtons(buttons: OwnButton[]): void;
   /** Which part of the open task is unfolded. */
   mode: Mode | null;
   setMode(mode: Mode | null): void;
@@ -17,6 +23,7 @@ export interface BoardTools {
   step(task: Task, state: Shown): void;
   toggle(key: string): void;
   tell(tell: Tell): void;
+  ask(ask: Ask): Promise<Answer>;
   readDraft(name: string): string;
   writeDraft(name: string, text: string): void;
 }
@@ -62,7 +69,9 @@ const GLYPHS: Record<Shown, React.ReactNode> = {
   leaving: <><circle cx="9" cy="9" r="7" /><path d="M5.8 9.3l2.3 2.3 4.2-4.8" /></>,
 };
 
-export const Glyph = ({ state }: { state: Shown }) => <svg key={state} className="glyph" viewBox="0 0 18 18" aria-hidden="true">{GLYPHS[state]}</svg>;
+export const Glyph = ({ state, name, means }: { state: Shown; name: string; means: string }) => (
+  <span key={state} className="symbol" {...tip(name, means)}><svg className="glyph" viewBox="0 0 18 18" aria-hidden="true">{GLYPHS[state]}</svg></span>
+);
 
 export function Button({ main, bad, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { main?: boolean; bad?: boolean }) {
   return <button type="button" {...props} className={`do ${main ? 'main' : ''} ${bad ? 'bad' : ''} ${props.className ?? ''}`} />;
@@ -96,26 +105,54 @@ export function Field({ send, onKeyDown, ...props }: TextareaHTMLAttributes<HTML
   return <textarea rows={1} spellCheck={false} {...props} onKeyDown={keys} />;
 }
 
-/** The category of a task: a small button with a list. */
+/** The category of a task: a small button with a list, where categories are made and removed as well. */
 export function Places({ chosen, choose }: { chosen: string; choose: (place: string) => void }) {
-  const { places } = useBoard();
+  const { places, counts, ask } = useBoard();
   const id = useId();
-  const list = useRef<HTMLUListElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const pick = (place: string) => {
-    choose(place);
-    list.current?.hidePopover();
+  const [adding, setAdding] = useState(false);
+  /** The one that is removed with the next click. */
+  const [asked, setAsked] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState('');
+
+  const entries = () => [...(menu.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])];
+  const close = () => {
+    menu.current?.hidePopover();
     button.current?.focus();
   };
-  const keys = (event: KeyboardEvent<HTMLUListElement>) => {
-    const items = [...event.currentTarget.children] as HTMLElement[];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
-    if (to !== undefined) items[(to + items.length) % items.length]?.focus();
-    else if (event.key === 'Enter' || event.key === ' ') pick(places[at] ?? chosen);
-    else if (event.key === 'Escape') { list.current?.hidePopover(); button.current?.focus(); }
-    else return;
+  const pick = (place: string) => {
+    choose(place);
+    close();
+  };
+  const add = async (text: string) => {
+    const name = text.split(/\s+/).filter(Boolean).join(' ');
+    if (!name) return;
+    const answer = await ask({ do: 'addPlace', name });
+    if (answer.ok) pick(name);
+    else setTrouble(answer.error);
+  };
+  /** The first time it only asks, and looking elsewhere means no. */
+  const remove = async (place: string) => {
+    setTrouble('');
+    setAsked(asked === place ? null : place);
+    if (asked !== place) return;
+    const at = places.indexOf(place);
+    const answer = await ask({ do: 'removePlace', name: place });
+    if (answer.ok) entries()[Math.max(0, at - 1)]?.focus();
+    else setTrouble(answer.error);
+  };
+  const keys = (event: KeyboardEvent<HTMLElement>) => {
+    const all = entries();
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const place = places[at];
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[event.key];
+    if (to !== undefined) all[(to + all.length) % all.length]?.focus();
+    else if (event.key === 'Escape') { if (asked) setAsked(null); else close(); }
+    else if (event.key === 'Delete' && place) void remove(place);
+    else if ((event.key === 'Enter' || event.key === ' ') && place) { if (asked === place) void remove(place); else pick(place); }
+    else return event.stopPropagation();
     event.preventDefault();
     event.stopPropagation();
   };
@@ -128,18 +165,54 @@ export function Places({ chosen, choose }: { chosen: string; choose: (place: str
       >
         {chosen}<svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
       </button>
-      <ul
-        ref={list} id={id} popover="auto" role="listbox" aria-label="Category" style={{ positionAnchor: `--${CSS.escape(id)}` }} onKeyDown={keys}
+      <div
+        ref={menu} id={id} popover="auto" className="menu" style={{ positionAnchor: `--${CSS.escape(id)}` }} onKeyDown={keys}
         onToggle={(event) => {
-          setOpen(event.newState === 'open');
-          if (event.newState === 'open') (event.currentTarget.children[Math.max(0, places.indexOf(chosen))] as HTMLElement | undefined)?.focus();
+          const opens = event.newState === 'open';
+          setOpen(opens);
+          setAdding(false);
+          setAsked(null);
+          setTrouble('');
+          if (opens) entries()[Math.max(0, places.indexOf(chosen))]?.focus();
         }}
       >
-        {places.map((place) => <li key={place} role="option" tabIndex={-1} aria-selected={place === chosen} onClick={() => pick(place)}>{place}</li>)}
-      </ul>
+        <ul role="listbox" aria-label="Category">
+          {places.map((place) => (
+            <li
+              key={place} role="option" data-entry tabIndex={-1} aria-selected={place === chosen} aria-keyshortcuts="Delete" className={asked === place ? 'asked' : ''}
+              onClick={(event) => { if (asked !== place) pick(place); else if (event.detail < 2) void remove(place); }} onBlur={() => setAsked(null)}
+            >
+              <span>{asked === place ? removal(place, counts[place] ?? 0) : place}</span>
+              {asked !== place && (
+                <svg
+                  className="cross" viewBox="0 0 12 12" aria-hidden="true" {...tip(`Remove ${place}`, 'Its ideas and approved tasks go with it. You are asked first.')}
+                  onClick={(event) => { event.stopPropagation(); event.currentTarget.closest('li')?.focus(); void remove(place); }}
+                ><path d="M3 3l6 6M9 3l-6 6" /></svg>
+              )}
+            </li>
+          ))}
+        </ul>
+        {adding ? (
+          <input
+            autoFocus maxLength={40} spellCheck={false} aria-label="Name of the new category" placeholder="Name, Enter adds it"
+            onChange={() => setTrouble('')}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'Enter') void add(event.currentTarget.value);
+              else if (event.key === 'Escape') { setAdding(false); setTrouble(''); requestAnimationFrame(() => entries().at(-1)?.focus()); }
+              else return event.stopPropagation();
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+          />
+        ) : <button type="button" className="add" data-entry onClick={() => { setTrouble(''); setAdding(true); }}>+ New category</button>}
+        {trouble && <p className="trouble" role="alert">{trouble}</p>}
+      </div>
     </>
   );
 }
+
+const removal = (place: string, count: number) => (count ? `Remove ${place} and its ${count === 1 ? 'task' : `${count} tasks`}?` : `Remove ${place}?`);
 
 export function Since({ time }: { time: number }) {
   const [, tick] = useState(0);

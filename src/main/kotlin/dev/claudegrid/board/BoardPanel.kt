@@ -1,5 +1,6 @@
 package dev.claudegrid.board
 
+import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.ide.ui.LafManagerListener
@@ -84,6 +85,7 @@ class BoardPanel(project: Project, private val leave: () -> Unit) : JPanel(Borde
         add("look", look)
         add("drafts", JsonObject().apply { board.drafts.forEach { (field, text) -> addProperty(field, text) } })
         addProperty("open", board.open)
+        add("buttons", GSON.toJsonTree(board.buttons))
     }
 
     private fun hear(text: String) {
@@ -102,6 +104,8 @@ class BoardPanel(project: Project, private val leave: () -> Unit) : JPanel(Borde
                 focusWhenReady = false
             }
             "leave" -> leave()
+            "still" -> board.still = message["on"]?.asBoolean != false
+            "buttons" -> board.buttons = message["buttons"]?.asJsonArray?.map { GSON.fromJson(it, OwnButton::class.java) } ?: return
             "open" -> board.open = word("key")
             "draft" -> board.saveDraft(word("name") ?: return, word("text").orEmpty())
             // The tasks are still invented and have no panes of their own.
@@ -141,6 +145,7 @@ class BoardPanel(project: Project, private val leave: () -> Unit) : JPanel(Borde
 
     private companion object {
         val LOG = logger<BoardPanel>()
+        val GSON = Gson()
 
         /** In milliseconds. */
         const val LOADING_DELAY = 300
