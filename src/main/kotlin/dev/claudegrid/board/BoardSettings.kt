@@ -12,6 +12,7 @@ import java.nio.file.Path
  * is told, and colours. Nothing in it can start anything. The files have to be in the project, since the board writes there.
  */
 class BoardSettings(
+    val settingsFile: Path,
     val tasks: Path,
     val instructions: Path,
     private val colours: Map<Boolean, Map<String, Color>> = emptyMap(),
@@ -26,20 +27,22 @@ class BoardSettings(
         const val FILE = "$FOLDER/board.json"
 
         fun read(root: Path): BoardSettings {
-            val usual = BoardSettings(root.resolve("$FOLDER/TASKS.md"), root.resolve("$FOLDER/instructions.md"))
+            val file = root.resolve(FILE)
+            val usual = BoardSettings(file, root.resolve("$FOLDER/TASKS.md"), root.resolve("$FOLDER/instructions.md"))
             return try {
                 val json = try {
-                    JsonParser.parseString(Files.readString(root.resolve(FILE))) as? JsonObject ?: throw BoardProblem("it is no JSON object")
+                    JsonParser.parseString(Files.readString(file)) as? JsonObject ?: throw BoardProblem("it is no JSON object")
                 } catch (_: NoSuchFileException) {
                     JsonObject()
                 }
                 BoardSettings(
+                    file,
                     inside(root, json.text("tasks")?.let(root::resolve) ?: usual.tasks),
                     inside(root, json.text("instructions")?.let(root::resolve) ?: usual.instructions),
                     mapOf(true to json.colours("dark"), false to json.colours("light")),
                 )
             } catch (e: Exception) {
-                BoardSettings(usual.tasks, usual.instructions, problem = "$FILE cannot be used: ${e.message ?: e.javaClass.simpleName}.")
+                BoardSettings(file, usual.tasks, usual.instructions, problem = "$FILE cannot be used: ${e.message ?: e.javaClass.simpleName}.")
             }
         }
 

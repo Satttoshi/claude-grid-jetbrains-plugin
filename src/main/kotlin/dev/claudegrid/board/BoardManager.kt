@@ -69,6 +69,11 @@ class BoardManager(private val project: Project) {
         state.boardDrafts = HashMap(state.boardDrafts).also { if (text.isEmpty()) it.remove(field) else it[field] = text }
     }
 
+    /** Throws away what was typed for the task with this [key]. */
+    fun forgetDrafts(key: String) {
+        state.boardDrafts = state.boardDrafts.filterKeysTo(HashMap()) { it.split(' ').getOrNull(1) != key }
+    }
+
     var buttons: List<OwnButton>
         get() = state.boardButtons.mapNotNull { OwnButton(it.id ?: return@mapNotNull null, it.name.orEmpty(), it.prompt.orEmpty()) }
         set(value) {
@@ -76,6 +81,9 @@ class BoardManager(private val project: Project) {
                 BoardButtonState().apply { id = button.id; name = button.name; prompt = button.prompt }
             }
         }
+
+    private fun Map<String, String>.filterKeysTo(target: HashMap<String, String>, keep: (String) -> Boolean) =
+        filterTo(target) { keep(it.key) }
 
     private fun changed() = project.messageBus.syncPublisher(ClaudeGridListener.TOPIC).boardChanged()
 

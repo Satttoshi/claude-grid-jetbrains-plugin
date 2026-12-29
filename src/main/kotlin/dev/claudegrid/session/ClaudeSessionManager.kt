@@ -72,6 +72,9 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     private val state get() = ClaudeGridState.getInstance(project).state
     private val _sessions = mutableListOf<ClaudeSession>()
     private var restored = false
+
+    /** Whether the panes of the last time are back. Before that, a session that is missing may only not be there yet. */
+    val isRestored: Boolean get() = restored
     private var projectClosing = false
 
     /** All open sessions in grid order, including minimized ones. */
@@ -570,6 +573,18 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         session.needsAttention = false
         if (session.isDormant) launch(session, resume = true)
         showStarted(session)
+    }
+
+    /** Shows a session that is in the dock or behind a maximized one. The user keeps the focus they have. */
+    fun bringOut(session: ClaudeSession) {
+        if (session !in _sessions || session.isDormant) return
+        val covered = maximizedId != null && maximizedId != session.id
+        if (!session.minimized && !covered) return
+        session.minimized = false
+        session.needsAttention = false
+        maximizedId = null
+        persistSessions()
+        publisher.structureChanged()
     }
 
     /**

@@ -23,6 +23,15 @@ class TaskFiles(val list: Path) {
         write(list, done.asReversed().fold(changed) { left, task -> left.remove(task) })
     }
 
+    /** Reads the archive only if it has changed. */
+    fun countArchived(): Int = try {
+        val modified = Files.getLastModifiedTime(archive).toMillis() to Files.size(archive)
+        counted?.takeIf { it.first == archive && it.second == modified }?.third
+            ?: readArchive().tasks.size.also { counted = Triple(archive, modified, it) }
+    } catch (_: NoSuchFileException) {
+        0
+    }
+
     /** The first number no task has ever had. */
     fun nextNumber(now: TaskList): Int = ((now.tasks + readArchive().tasks).maxOfOrNull { it.number ?: 0 } ?: 0) + 1
 
@@ -66,6 +75,10 @@ class TaskFiles(val list: Path) {
 
     private companion object {
         const val BOM = "\uFEFF"
+
+        /** Of the archive that was counted last: its time and size, and how many tasks are in it. */
+        @Volatile
+        var counted: Triple<Path, Pair<Long, Long>, Int>? = null
         const val ATTEMPTS = 20
 
         /** In milliseconds. */

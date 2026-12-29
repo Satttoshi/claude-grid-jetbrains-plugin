@@ -68,8 +68,25 @@ class GridState : BaseState() {
     var boardOpen by string()
     /** What was typed on the board but not sent yet, by the name of the field. */
     var boardDrafts by map<String, String>()
+    /** What the board remembers about tasks, the newest last. Only here an approval counts. */
+    var boardTasks by list<BoardTaskState>()
     /** The buttons the user has made for finished tasks. */
     var boardButtons by list<BoardButtonState>()
+}
+
+/** What the board knows about a task on this computer only, so that nothing in the project's files can stand for it. */
+class BoardTaskState : BaseState() {
+    /** The number of the task in the list. */
+    var key by string()
+    /** The fingerprint of the text the user has approved. */
+    var approved by string()
+    /** The session that works or has worked on it, with the fingerprint of the text it was given. */
+    var session by string()
+    var started by string()
+    /** When it was started or sent back the last time. */
+    var since by property(0L)
+    /** When the report was made that is noted in the list. */
+    var noted by property(0L)
 }
 
 /** A button of the board that sends [prompt] to the agent of a finished task. */

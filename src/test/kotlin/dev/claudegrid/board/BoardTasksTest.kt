@@ -1,0 +1,407 @@
+package dev.claudegrid.board
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.intellij.testFramework.PlatformTestUtil
+import dev.claudegrid.api.Caller
+import dev.claudegrid.api.GridApi
+import dev.claudegrid.api.GridApiTestCase
+import dev.claudegrid.api.string
+import dev.claudegrid.session.BOARD_OWNER
+import dev.claudegrid.session.ClaudeSession
+import dev.claudegrid.session.ConversationTracker
+import dev.claudegrid.session.SessionStatus
+import dev.claudegrid.state.ClaudeGridState
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** From the idea in the file to the archive, with agents that only pretend. */
+class BoardTasksTest : GridApiTestCase() {
+    private lateinit var tasks: BoardTasks
+    private lateinit var root: Path
+    private val list get() = root.resolve(".claude-grid/TASKS.md")
+    private val memory get() = ClaudeGridState.getInstance(project).state
+
+    override fun setUp() {
+        super.setUp()
+        manager.agentControl = false
+        manager.restoreIfNeeded()
+        root = Files.createTempDirectory("claude-grid-board")
+        tasks = BoardTasks.getInstance(project)
+        tasks.root = root
+        write("## Garden\n\n> The beds are numbered from the gate.\n\n- [ ] Water the roses\n  Only in the evening.\n\n## Shed\n")
+        read()
+    }
+
+    override fun tearDown() {
+        // The platform empties the fields of a test.
+        val folder = root
+        try {
+            manager.questionsAnsweredOnBoard = false
+            settle()
+            memory.boardTasks = mutableListOf()
+            memory.boardDrafts = mutableMapOf()
+        } finally {
+            super.tearDown()
+            folder.toFile().deleteRecursively()
+        }
+    }
+
+    private fun write(text: String) {
+        Files.createDirectories(list.parent)
+        Files.writeString(list, text)
+    }
+
+    /** Everything that was asked for before is done after this. */
+    private fun settle() {
+        var done = false
+        tasks.ask(JsonObject().apply { addProperty("do", "nothing") }) { done = true }
+        PlatformTestUtil.waitWithEventsDispatching("the board does not answer", { done }, 20)
+    }
+
+    private fun read() {
+        tasks.refresh()
+        settle()
+    }
+
+    private fun shown(title: String): JsonObject = tasks.picture()!!.getAsJsonArray("tasks").map { it.asJsonObject }.single { it.string("text")!!.startsWith(title) }
+    private fun state(title: String) = shown(title).string("state")
+
+    /** What the page asks for. Returns why it was refused. */
+    private fun ask(what: String, task: JsonObject? = null, more: String = ""): String? {
+        val message = JsonParser.parseString("""{"do":"$what"$more}""").asJsonObject
+        task?.let { message.add("key", it["key"]); message.add("seen", it["seen"]) }
+        var answer: Result<String?>? = null
+        tasks.ask(message) { answer = Result.success(it) }
+        PlatformTestUtil.waitWithEventsDispatching("no answer", { answer != null }, 20)
+        settle()
+        return answer!!.getOrThrow()
+    }
+
+    private fun does(what: String, title: String, more: String = "") = assertNull(ask(what, shown(title), more))
+
+    private fun approve(title: String): JsonObject {
+        does("approve", title)
+        return shown(title)
+    }
+
+    private fun start(title: String): ClaudeSession {
+        if (state(title) == "idea") approve(title)
+        does("start", title)
+        return tasks.sessionOf(shown(title).string("key")!!)!!.also { hook(it, "SessionStart"); hook(it, "UserPromptSubmit"); settle() }
+    }
+
+    private fun report(agent: ClaudeSession, outcome: String = "done", summary: String = "It is done.") {
+        call(Caller.Pane(agent.id), GridApi.REPORT_RESULT, """{"outcome":"$outcome","summary":"$summary"}""")
+        hook(agent, "Stop")
+        settle()
+    }
+
+    private fun promptOf(agent: ClaudeSession) = Files.readString(ConversationTracker.promptFile(agent.id))
+    private fun line(text: String) = Files.readString(list).lines().single { text in it }
+
+    fun `test a task from the idea to the archive`() {
+        val name = shown("Water").string("key")
+        assertEquals("idea", state("Water"))
+        assertEquals("idea", approve("Water").also { assertEquals("1", it.string("number")) }.let { "idea".takeIf { _ -> it.string("state") == "ready" } })
+        assertEquals("the page calls it the same", name, shown("Water").string("key"))
+
+        val agent = start("Water")
+        assertEquals("working" to name, state("Water") to shown("Water").string("key"))
+        assertEquals("#1 Water the roses" to BOARD_OWNER, agent.name to agent.owner)
+        assertFalse("nobody loses the focus", manager.focusedId == agent.id)
+        assertTrue(line("Water").startsWith("- [~]"))
+        val prompt = promptOf(agent)
+        for (part in listOf("task 1 ", "\"Garden\"", "The beds are numbered from the gate.", "Water the roses\nOnly in the evening.", "report_result")) {
+            assertTrue(part, part in prompt)
+        }
+
+        report(agent, summary = "They are wet.\\n\\nSee bed 3.")
+        assertEquals("check" to "They are wet.\n\nSee bed 3.", state("Water") to shown("Water").string("said"))
+        assertTrue(line("Water").startsWith("- [?]"))
+        assertEquals("in short", "  > ${java.time.LocalDate.now()}, done: They are wet. See bed 3.", line("They are wet"))
+        assertTrue("it makes room", agent.minimized)
+
+        does("accept", "Water")
+        assertEquals(0 to 1, tasks.picture()!!.let { it.getAsJsonArray("tasks").size() to it["done"].asInt })
+        assertFalse("Water" in Files.readString(list))
+        assertTrue("They are wet" in Files.readString(list.resolveSibling("ARCHIVE.md")))
+        assertEmpty(manager.sessions)
+        assertEmpty(memory.boardTasks)
+    }
+
+    fun `test an approval counts only on the computer where it was given`() {
+        write("## Garden\n\n- [!] Pull the weeds <!-- 7 ok=${TaskList.fingerprint("Pull the weeds")} -->\n")
+        read()
+        assertEquals("idea", state("Pull"))
+        assertTrue(shown("Pull").string("hint")!!.contains("not by you on this computer"))
+        assertNotNull(ask("start", shown("Pull")))
+        assertEmpty(manager.sessions)
+        val before = Files.readString(list)
+        does("approve", "Pull")
+        assertEquals("ready", state("Pull"))
+        assertEquals("there is nothing to change in the file", before, Files.readString(list))
+
+        write(before.replace("Pull the weeds", "Pull the roses"))
+        read()
+        assertEquals("idea", state("Pull"))
+        assertTrue(shown("Pull").string("hint")!!.contains("changed"))
+        write(before.replace("Pull the weeds", "Pull the roses").replace(TaskList.fingerprint("Pull the weeds"), TaskList.fingerprint("Pull the roses")))
+        read()
+        assertEquals("the file cannot give an approval for another text either", "idea", state("Pull"))
+    }
+
+    fun `test tasks an agent has begun with elsewhere start nothing by themselves`() {
+        write("## Garden\n\n- [~] Dig a hole <!-- 3 ok=1 -->\n- [?] Fill it <!-- 4 ok=2 -->\n  > 2026-01-01, done: full\n")
+        read()
+        assertEquals("stuck", state("Dig"))
+        assertEquals("check" to "2026-01-01, done: full", state("Fill") to shown("Fill").string("said"))
+        assertEmpty(manager.sessions)
+        does("back", "Dig")
+        assertEquals("putting it back is no approval", "idea", state("Dig"))
+        assertEmpty(manager.sessions)
+    }
+
+    fun `test an approval is for the text that was seen`() {
+        val seen = shown("Water")
+        write(Files.readString(list).replace("evening", "morning"))
+        assertTrue(ask("approve", seen)!!.contains("in the list"))
+        assertTrue(Files.readString(list).contains("- [ ] Water"))
+    }
+
+    fun `test new ideas and changed ones`() {
+        assertNull(ask("add", more = ""","text":"Paint the door\ngreen","place":"shed","approve":true"""))
+        assertEquals(listOf("ready", "Shed", "1"), shown("Paint").let { listOf(it.string("state"), it.string("place"), it.string("number")) })
+        assertNull(ask("edit", shown("Paint"), ""","text":"Paint the door blue","place":"Garden""""))
+        assertEquals("the user's own change keeps the approval", listOf("ready", "Garden"), shown("Paint").let { listOf(it.string("state"), it.string("place")) })
+
+        val name = shown("Water").string("key")
+        assertNull(ask("edit", shown("Water"), ""","text":"Water all flowers","place":"Shed""""))
+        assertEquals("idea" to name, state("Water all") to shown("Water all").string("key"))
+        does("unapprove", "Paint")
+        assertEquals("idea", state("Paint"))
+        does("remove", "Paint")
+        assertFalse("Paint" in Files.readString(list))
+        assertEquals("The task has no text.", ask("add", more = ""","text":" ","place":"Shed","approve":false"""))
+        assertNotNull(ask("add", more = ""","text":"x","place":"Pond","approve":false"""))
+    }
+
+    fun `test the limit counts for the board as well`() {
+        manager.maxParallel = 1
+        val first = start("Water")
+        assertNull(ask("add", more = ""","text":"Paint","place":"Shed","approve":true"""))
+        assertEquals("The agent is busy. Start it when it is done.", ask("start", shown("Paint")))
+        assertEquals("ready", state("Paint"))
+        assertSize(1, manager.sessions)
+        report(first)
+        val second = start("Paint")
+        assertTrue("its agent is free, but no other may work beside", ask("reply", shown("Water"), ""","message":"More"""")!!.startsWith("The agent is busy"))
+        manager.maxParallel = 2
+        does("reply", "Water", ""","message":"More"""")
+        assertEquals(2, manager.activeWorkers.size)
+        assertTrue(second in manager.activeWorkers)
+    }
+
+    fun `test agents know about each other`() {
+        start("Water")
+        assertNull(ask("add", more = ""","text":"Paint the door","place":"Shed","approve":true"""))
+        val prompt = promptOf(start("Paint"))
+        assertTrue("Task 1 (Garden): Water the roses" in prompt)
+        assertFalse("only the note of its own category", "beds are numbered" in prompt)
+    }
+
+    fun `test sent back to the session that has worked on it`() {
+        val agent = start("Water")
+        report(agent)
+        assertEquals("Write what is missing first.", ask("reply", shown("Water"), ""","message":"  """"))
+        does("reply", "Water", ""","message":"The red ones, too"""")
+        assertEquals("working", state("Water"))
+        assertTrue(terminals.last().prompts.single().startsWith("The red ones, too\n\n"))
+        assertTrue("sent back: The red ones, too" in Files.readString(list))
+        assertNotNull("it is busy now", ask("reply", shown("Water"), ""","message":"And now""""))
+
+        report(agent, "blocked", "The can is empty.")
+        assertEquals("stuck" to "The can is empty.", state("Water") to shown("Water").string("said"))
+        does("reply", "Water", ""","message":"/submit"""")
+        assertEquals("a command goes as it is", "/submit", terminals.last().prompts.last())
+    }
+
+    fun `test a session that was closed goes on when its task is sent back`() {
+        val agent = start("Water")
+        report(agent)
+        manager.close(agent)
+        settle()
+        assertEquals("it stays finished", "check", state("Water"))
+        does("reply", "Water", ""","message":"The red ones, too"""")
+        assertEquals(agent.id, manager.sessions.single().id)
+        assertTrue(terminals.last().commands.single().contains("--resume"))
+        assertTrue(promptOf(agent).contains("is open again"))
+        assertEquals("working", state("Water"))
+    }
+
+    fun `test a session whose claude has ended is opened again`() {
+        val agent = start("Water")
+        report(agent)
+        hook(agent, "SessionEnd")
+        manager.claudeRunning = { false }
+        does("reply", "Water", ""","message":"More"""")
+        assertEquals(agent.id, manager.sessions.single().id)
+        assertNotSame(agent, manager.sessions.single())
+    }
+
+    fun `test a new session takes over what no session knows any more`() {
+        val agent = start("Water")
+        report(agent, summary = "Bed 3 is wet.")
+        manager.close(agent)
+        manager.clearClosed()
+        settle()
+        does("reply", "Water", ""","message":"The red ones, too"""")
+        val next = manager.sessions.single()
+        assertFalse(agent.id == next.id)
+        val prompt = promptOf(next)
+        assertTrue(prompt, "done: Bed 3 is wet." in prompt && "sent back: The red ones, too" in prompt)
+    }
+
+    fun `test an agent that stops without a report is stuck, but not at once`() {
+        val agent = start("Water")
+        hook(agent, "Stop", ""","stop_hook_active":true,"last_assistant_message":"I need the key."""")
+        settle()
+        assertEquals("somebody may have interrupted it to say something", "working", state("Water"))
+        hook(agent, "UserPromptSubmit")
+        hook(agent, "StopFailure", ""","error":"rate_limit"""")
+        settle()
+        assertEquals("stuck", state("Water"))
+        assertTrue(shown("Water").string("said")!!.contains("rate_limit"))
+        assertTrue(line("Water").startsWith("- [-]"))
+
+        hook(agent, "UserPromptSubmit")
+        settle()
+        assertEquals("the user goes on in the pane", "working", state("Water"))
+        assertTrue(line("Water").startsWith("- [~]"))
+        manager.close(agent)
+        settle()
+        assertEquals("stuck", state("Water"))
+        assertTrue(shown("Water").string("said")!!.contains("closed"))
+    }
+
+    fun `test stopping an agent and putting its task back`() {
+        val agent = start("Water")
+        does("back", "Water")
+        assertEquals("ready", state("Water"))
+        assertFalse(agent in manager.sessions)
+        val next = start("Water")
+        assertTrue("whoever goes on knows that somebody has begun", "stopped it before it was done" in promptOf(next))
+        assertFalse(agent.id == next.id)
+    }
+
+    fun `test accepting does not close the pane while the user goes on in it`() {
+        val agent = start("Water")
+        report(agent)
+        val seen = shown("Water")
+        hook(agent, "UserPromptSubmit")
+        assertNotNull("it works again", ask("accept", seen))
+        report(agent)
+        manager.focusedId = agent.id
+        does("accept", "Water")
+        assertFalse("looking at it once does not keep it", agent in manager.sessions)
+    }
+
+    fun `test a question is answered on the board`() {
+        manager.questionsAnsweredOnBoard = true
+        val agent = start("Water")
+        val fields = ""","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which can?","options":[{"label":"The big one"}]}]}"""
+        val waiting = hookLater(agent, "PreToolUse", fields)
+        assertEquals("ask", state("Water"))
+        shown("Water").let {
+            assertTrue(it["answerable"].asBoolean)
+            assertEquals("Which can?", it.getAsJsonArray("questions")[0].asJsonObject.string("question"))
+        }
+        assertEquals(listOf("Water the roses"), tasks.waiting().map { it.title })
+        does("answer", "Water", ""","answers":{"Which can?":"The big one"}""")
+        assertTrue("The big one" in waiting.get().toString())
+        assertEquals("working", state("Water"))
+        assertNotNull(ask("answer", shown("Water"), ""","answers":{"Which can?":"The small one"}"""))
+
+        hook(agent, "PermissionRequest", ""","tool_name":"Bash","tool_input":{"command":"git push"}""")
+        assertEquals("ask" to "It wants to run `git push`", state("Water") to shown("Water").string("permission"))
+    }
+
+    fun `test after a restart everything is where it was`() {
+        val agent = start("Water")
+        report(agent)
+        // What was saved, without the sessions being there yet.
+        val saved = memory.boardTasks.single()
+        assertEquals(agent.id to TaskList.fingerprint("Water the roses\nOnly in the evening."), saved.session to saved.approved)
+        manager.reload(agent)
+        settle()
+        assertEquals("coming back is not working", "check", state("Water"))
+        assertEquals("It is done.", shown("Water").string("said"))
+        hook(manager.sessions.single(), "SessionStart")
+        assertEquals("check", state("Water"))
+        assertEquals("nothing is noted twice", 1, Files.readString(list).lines().count { "done: It is done." in it })
+    }
+
+    fun `test what is decided in the file counts`() {
+        val agent = start("Water")
+        report(agent)
+        write(Files.readString(list).replace("- [?]", "- [!]"))
+        read()
+        assertEquals("ready", state("Water"))
+        assertNull(tasks.sessionOf(shown("Water").string("key")!!))
+        assertTrue("its session is left alone", agent in manager.sessions)
+    }
+
+    fun `test categories and their notes`() {
+        fun places() = tasks.picture()!!.getAsJsonArray("places").map { it.asJsonObject }
+        assertEquals("The beds are numbered from the gate.", places().first().string("note"))
+        assertNull(ask("notePlace", more = ""","name":"Shed","note":"The key hangs inside.""""))
+        assertEquals("The key hangs inside.", places().last().string("note"))
+        assertNull(ask("addPlace", more = ""","name":"Pond""""))
+        assertEquals("There is already a category called Pond.", ask("addPlace", more = ""","name":"pond""""))
+        assertNotNull("it was not seen like this", ask("removePlace", more = ""","name":"Garden","seen":"0""""))
+        assertNull(ask("removePlace", more = ""","name":"Garden","seen":"${places().first().string("seen")}""""))
+        assertEquals(listOf("Shed", "Pond"), places().map { it.string("name") })
+    }
+
+    fun `test the project's own instructions go into every prompt`() {
+        Files.writeString(root.resolve(BoardSettings.FILE), """{"instructions":"agents.md"}""")
+        Files.writeString(root.resolve("agents.md"), "Leave the gnomes alone.")
+        assertTrue("Leave the gnomes alone." in promptOf(start("Water")))
+    }
+
+    fun `test settings that cannot be used change nothing and are explained`() {
+        val before = Files.readString(list)
+        Files.writeString(root.resolve(BoardSettings.FILE), """{"tasks":"../elsewhere.md"}""")
+        read()
+        assertTrue(tasks.picture()!!.string("problem")!!.contains("not in the project"))
+        assertTrue(ask("add", more = ""","text":"x","place":"Shed","approve":false""")!!.contains("not in the project"))
+        assertEquals(before, Files.readString(list))
+    }
+
+    fun `test a task that could not be started is approved again`() {
+        approve("Water")
+        manager.terminalFactory = { _, _, _, _ -> error("no terminal") }
+        assertNotNull(ask("start", shown("Water")))
+        assertEquals("ready", state("Water"))
+        assertTrue(line("Water").startsWith("- [!]"))
+        manager.sessions.toList().forEach { ConversationTracker.forget(it.id); manager.close(it) }
+    }
+
+    fun `test names of the page stay apart`() {
+        val names = PageKeys()
+        assertEquals("new-a", names.name("new-a"))
+        names.rename("new-a", "12")
+        assertEquals("new-a" to "12", names.name("12") to names.key("new-a"))
+        assertEquals("the same idea once more", "new-a'", names.name("new-a"))
+        assertEquals("new-a", names.key("new-a'"))
+        names.keep(listOf("new-a"))
+        assertEquals("nobody has this name any more", "7", names.key("7"))
+    }
+
+    fun `test the panes know their tasks`() {
+        val agent = start("Water")
+        assertEquals(shown("Water").string("key"), tasks.taskOf(agent))
+        assertNull(tasks.taskOf(manager.createSession()))
+        assertEquals(SessionStatus.WORKING, agent.status)
+    }
+}

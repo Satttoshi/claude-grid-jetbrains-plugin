@@ -104,7 +104,7 @@ class TaskList private constructor(private val lines: List<String>) {
         if (name.isEmpty() || name.length > MAX_NAME || "<!--" in name || name.trim('#').trim() != name) {
             throw BoardProblem("A category needs a name of up to $MAX_NAME letters, without # at its ends.")
         }
-        if (place(name) != null) throw BoardProblem("There is already a category called $name.")
+        place(name)?.let { throw BoardProblem("There is already a category called ${it.name}.") }
         return addHeading(name)
     }
 
