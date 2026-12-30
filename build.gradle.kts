@@ -79,6 +79,23 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.5.0</h3>
+            <ul>
+              <li>New: you decide what happens when you accept a task, with "When you accept" at the top of the board. Its agent
+                  can commit the changes, merge its pull request or carry out a prompt of yours, for example
+                  <code>/submit</code>, and the task goes to the archive once that is done. Until you choose something, a
+                  task is only archived, as before.</li>
+              <li>With pull requests, every agent works in a git worktree and on a branch of its own. A task that builds on
+                  another one then waits until you have accepted that.</li>
+              <li>New: change how many agents may work at the same time right on the board, with − and + at its top. It is the
+                  same limit as in the tool window's menu.</li>
+              <li><code>/</code> in the text fields of the board also suggests the skills and commands of your plugins and
+                  those of your claude.ai account.</li>
+              <li>A task that auto mode goes past, for example because you have stopped its agent, has a red pause sign instead
+                  of a number and says why it waits.</li>
+              <li>Fixed: with several questions, an answer you typed only counted after Enter. Now it counts as soon as it is
+                  there, and a single question has a button to send it.</li>
+            </ul>
             <h3>1.4.1</h3>
             <ul>
               <li>Fixed: a message to an agent could get lost if something was open in its pane, for example the transcript or
