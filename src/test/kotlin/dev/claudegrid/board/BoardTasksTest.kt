@@ -27,6 +27,7 @@ import dev.claudegrid.state.ClaudeGridState
 import dev.claudegrid.state.OnAccept
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Base64
 
 /** From the idea in the file to the archive, with agents that only pretend. */
 class BoardTasksTest : GridApiTestCase() {
@@ -1369,8 +1370,10 @@ class BoardTasksTest : GridApiTestCase() {
         memory.boardAuto = true
         setAside(agent)
         assertEquals("stuck" to "commit", state("Water") to accepted("Water"))
-        does("answer", "Water", ""","answers":{"Which can?":"The big one"}""")
+        val picture = paste(png("a"))
+        does("answer", "Water", ""","answers":{"Which can?":"The big one\n![](pictures/$picture)"}""")
         assertEquals("working" to "commit", state("Water") to accepted("Water"))
+        assertTrue("its agent is told where the picture is", pictures.resolve(picture).toString() in terminal("Water").prompts.last())
         settle()
         assertTrue(Files.readString(list), "sent back: Which can? The big one" in Files.readString(list))
         report(agent)
@@ -1670,6 +1673,113 @@ class BoardTasksTest : GridApiTestCase() {
         assertFalse(there(unused))
         for (elsewhere in listOf("../hook-settings.json", "$used/../../../mcp.json", used, "$used/", "/$used/0.png")) assertNull(elsewhere, SlideFiles.find(elsewhere))
         SlideFiles.sweep(place, emptySet(), System.currentTimeMillis() + 3_600_000)
+    }
+
+    // --- Pictures the user has pasted ---
+
+    /** What begins like a PNG file. */
+    private fun png(content: String) = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) + content.toByteArray()
+    private val pictures get() = root.resolve(".claude-grid/pictures")
+
+    /** Returns the name of the picture, or why it was refused. */
+    private fun paste(data: ByteArray): String {
+        var answer: Pair<String?, String?>? = null
+        tasks.addPicture(Base64.getEncoder().encodeToString(data)) { name, refusal -> answer = name to refusal }
+        PlatformTestUtil.waitWithEventsDispatching("no answer", { answer != null }, 20)
+        return answer!!.first ?: answer!!.second!!
+    }
+
+    private fun drop(text: String) {
+        tasks.dropPictures(text)
+        settle()
+    }
+
+    fun `test an agent is told where the pictures of the user are`() {
+        val first = paste(png("a"))
+        assertEquals("the same picture is one file", first, paste(png("a")))
+        assertTrue(first, Regex("[0-9a-f]{16}\\.png").matches(first))
+        assertTrue(paste(byteArrayOf(-1, 0xD8.toByte(), -1, 0)).endsWith(".jpg"))
+        assertNull(ask("add", null, ""","place":"Shed","text":"Paint the door\nLike this:\n![](pictures/$first)""""))
+        assertTrue("the list has it as Markdown", line(first).endsWith("![](pictures/$first)"))
+        assertTrue(shown("Paint").string("text")!!.endsWith("![](pictures/$first)"))
+
+        val agent = start("Paint")
+        val path = pictures.resolve(first).toString()
+        assertTrue(promptOf(agent), "Paint the door\nLike this:\n[A picture from the user, look at it with the Read tool: `$path`]" in promptOf(agent))
+
+        val second = paste(png("b"))
+        manager.questionsAnsweredOnBoard = true
+        val waiting = hookLater(agent, "PreToolUse", ""","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which red?","options":[{"label":"Dark"}]}]}""")
+        settle()
+        does("answer", "Paint", ""","answers":{"Which red?":"This one\n![](pictures/$second)"}""")
+        assertTrue(waiting.get().toString(), pictures.resolve(second).toString() in waiting.get().toString())
+
+        report(agent)
+        does("reply", "Paint", ""","message":"Too dark:\n![](pictures/$second)"""")
+        assertEquals("the user sees what they have written", "Too dark:\n![](pictures/$second)", shown("Paint").getAsJsonObject("sent").string("message"))
+        does("start", "Paint")
+        assertTrue(pictures.resolve(second).toString() in terminal("Paint").prompts.last())
+    }
+
+    fun `test a task needs words, and a picture that is missing is not kept secret`() {
+        val picture = paste(png("a"))
+        assertTrue("title" in ask("add", null, ""","place":"Shed","text":"![](pictures/$picture)"""")!!)
+        assertTrue("title" in ask("edit", shown("Water"), ""","place":"Garden","text":"![](pictures/$picture)"""")!!)
+        Files.delete(pictures.resolve(picture))
+        assertNull(ask("add", null, ""","place":"Shed","text":"Paint the door\n![](pictures/$picture)""""))
+        assertTrue("missing on this computer" in promptOf(start("Paint")))
+        assertTrue("no picture" in paste("<svg/>".toByteArray()))
+    }
+
+    fun `test a picture is deleted with the last text that has it`() {
+        val (a, b, c) = listOf("a", "b", "c").map { paste(png(it)) }
+        fun there() = listOf(a, b, c).filter { Files.exists(pictures.resolve(it)) }
+        for (text in listOf("Paint the door\\n![](pictures/$a) ![](pictures/$b)", "Oil the lock\\n![](pictures/$b)")) assertNull(ask("add", null, ""","place":"Shed","text":"$text""""))
+        assertEquals("one that is not sent yet stays", listOf(a, b, c), there())
+
+        drop("![](pictures/$a) ![](pictures/$c)")
+        assertEquals("a task still has the first one", listOf(a, b), there())
+        does("edit", "Paint", ""","place":"Shed","text":"Paint the door\n![](pictures/$b)"""")
+        assertEquals(listOf(b), there())
+        does("remove", "Paint")
+        assertEquals("the other task has it as well", listOf(b), there())
+
+        report(start("Oil"))
+        does("accept", "Oil")
+        assertEquals("the archive has it", listOf(b), there())
+        drop("![](pictures/$b)")
+        assertEquals(listOf(b), there())
+    }
+
+    fun `test a picture that is being written about somewhere else stays`() {
+        val picture = paste(png("a"))
+        memory.boardDrafts = mutableMapOf("idea" to "Paint\n![](pictures/$picture)")
+        drop("![](pictures/$picture)")
+        assertTrue(Files.exists(pictures.resolve(picture)))
+        memory.boardDrafts = mutableMapOf()
+        drop("![](pictures/$picture)")
+        assertFalse(Files.exists(pictures.resolve(picture)))
+    }
+
+    fun `test the page gets pictures only under the address it was told`() {
+        val picture = paste(png("a"))
+        val address = tasks.picture()!!.string("pictures")!!.substringAfter(GridHttpHandler.PREFIX + GridHttpHandler.PICTURES)
+        assertEquals(pictures.resolve(picture), tasks.pictureAt(address + picture))
+        Files.writeString(pictures.resolve("0123456789abcdef.txt"), "secret")
+        for (elsewhere in listOf("other/$picture", picture, address, "${address}0123456789abcdef.png", "${address}0123456789abcdef.txt", "$address../TASKS.md")) assertNull(elsewhere, tasks.pictureAt(elsewhere))
+    }
+
+    fun `test pictures are not written through a link out of the project`() {
+        val outside = Files.createTempDirectory("claude-grid-outside")
+        try {
+            Files.createSymbolicLink(pictures, outside)
+        } catch (_: Exception) {
+            return // Windows allows that only to some.
+        }
+        assertTrue("out of the project" in paste(png("a")))
+        assertEquals(0, outside.toFile().list()!!.size)
+        Files.delete(pictures)
+        Files.delete(outside)
     }
 
     fun `test settings that cannot be used change nothing and are explained`() {

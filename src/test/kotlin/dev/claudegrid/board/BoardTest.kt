@@ -402,6 +402,22 @@ class BoardTest : BasePlatformTestCase() {
         assertEquals("the page knows the change before it gets the answer", "answer", before.last())
     }
 
+    fun `test a pasted picture gets its name as the answer`() {
+        val page = pageWith("## Garden\n\n- [ ] Water the roses\n")
+        fun paste(data: String): JsonObject {
+            page.say("""{"version":${BoardPage.VERSION},"id":7,"do":"picture","data":"$data"}""")
+            settle()
+            return page.last("answer").also { assertEquals(7, it["id"].asInt) }.getAsJsonObject("answer")
+        }
+        val name = paste("iVBORw0KGgoA").let { assertTrue(it["ok"].asBoolean); it["picture"].asString }
+        val file = root.resolve(".claude-grid/pictures/$name")
+        assertTrue(Files.exists(file))
+        paste("AAAA").let { assertEquals(false to null, it["ok"].asBoolean to it["picture"]) }
+        page.say("""{"version":${BoardPage.VERSION},"do":"drop","text":"![](pictures/$name)"}""")
+        settle()
+        assertFalse(Files.exists(file))
+    }
+
     fun `test closing the project while a question is open causes no error`() {
         val folder = Files.createTempDirectory("claude-grid-board")
         Files.createDirectories(folder.resolve(".claude-grid"))

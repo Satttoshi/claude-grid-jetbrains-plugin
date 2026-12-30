@@ -43,6 +43,8 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.LocalDate
+import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -657,7 +659,43 @@ class BoardTasks(private val project: Project) : Disposable {
         (old - new.toSet()).singleOrNull()?.let { gone -> (new - old.toSet()).singleOrNull()?.let { names.rename(gone, it) } }
         names.keep(new)
         known = Known(settings, now, files.countArchived(), null)
+        drop(Pictures.named(before.toString()) - Pictures.named(now.toString()), files)
     }
+
+    // --- Pictures the user has pasted. On the thread of the board. ---
+
+    /** The address of the pictures. A picture cannot send a token, so whoever knows this may see them. */
+    private val pictureKey = UUID.randomUUID().toString()
+
+    /** The file at [place], as in the address of a picture, or null if it is none. */
+    fun pictureAt(place: String): Path? =
+        if (place.substringBefore('/') == pictureKey) known?.let { Pictures(it.settings.tasks).find(place.substringAfter('/')) } else null
+
+    /** Keeps a picture, given as Base64, and tells [done] its name, or why that did not work. */
+    fun addPicture(data: String, done: (name: String?, refusal: String?) -> Unit) = inTurn {
+        var name: String? = null
+        val refusal = whyNot("keep a picture") {
+            val settings = BoardSettings.read(root ?: throw ProcessCanceledException())
+            settings.problem?.let { throw BoardProblem(it) }
+            name = Pictures(settings.tasks).add(Base64.getDecoder().decode(data))
+        }
+        onEdt { done(name, refusal) }
+    }
+
+    /** The user has thrown [text] away. */
+    fun dropPictures(text: String) = inTurn {
+        val files = TaskFiles((known ?: return@inTurn).settings.tasks)
+        drop(Pictures.named(text) - Pictures.named(files.read().toString()), files)
+    }
+
+    /** Deletes the pictures with these [names], unless a text that is kept elsewhere has them as well. */
+    private fun drop(names: Set<String>, files: TaskFiles) {
+        if (names.isEmpty()) return
+        val texts = onEdt { board.drafts.values + memory.boardTasks.mapNotNull { it.message } } + files.readArchive().toString()
+        for (name in names - texts.flatMap(Pictures::named).toSet()) Pictures(files.list).delete(name)
+    }
+
+    private fun forAgent(text: String) = Pictures(checkNotNull(known).settings.tasks).forAgent(text)
 
     private fun find(list: TaskList, key: String, seen: String): ListedTask {
         val task = list.tasks.find { it.key == key } ?: throw BoardProblem("This task is no longer in the list.")
@@ -682,23 +720,26 @@ class BoardTasks(private val project: Project) : Disposable {
 
     /** Does what the page asks for, and tells [done] why not, if it was refused. That comes after the change was published. */
     fun ask(ask: JsonObject, done: (String?) -> Unit) = inTurn {
-        val refusal = try {
-            act(ask)
-            null
-        } catch (e: BoardProblem) {
-            e.message
-        } catch (e: ProcessCanceledException) {
-            throw e
-        } catch (e: Exception) {
-            LOG.warn("The board could not ${ask.string("do")}", e)
-            "That did not work: ${e.message ?: e.javaClass.simpleName}"
-        }
+        val refusal = whyNot(ask.string("do")) { act(ask) }
         onEdt {
             compareSoon()
             publish()
             done(refusal)
             if (board.auto) refresh()
         }
+    }
+
+    /** Does something the user has asked for, and returns why that did not work; null if it did. */
+    private fun whyNot(what: String?, action: () -> Unit): String? = try {
+        action()
+        null
+    } catch (e: BoardProblem) {
+        e.message
+    } catch (e: ProcessCanceledException) {
+        throw e
+    } catch (e: Exception) {
+        LOG.warn("The board could not $what", e)
+        "That did not work: ${e.message ?: e.javaClass.simpleName}"
     }
 
     private fun act(ask: JsonObject) {
@@ -772,10 +813,15 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private fun limited(text: String) = text.also { if (it.length > MAX_TEXT) throw BoardProblem("That is too long. Put the details into a file and name it here.") }
 
+    /** A text of the user as a task holds it. Its first line is the title. */
+    private fun taskText(text: String) = TaskList.clean(limited(text)).also {
+        if (Pictures.without(it.substringBefore('\n')).isBlank()) throw BoardProblem("Say in a few words what is to be done. They are the title of the task.")
+    }
+
     private fun nextNumber(list: TaskList) = TaskFiles(checkNotNull(known).settings.tasks).nextNumber(list)
 
     private fun add(text: String, place: String, approve: Boolean) {
-        val idea = TaskList.clean(limited(text))
+        val idea = taskText(text)
         lateinit var added: ListedTask
         change { list ->
             added = ListedTask(placeIn(list, place).name, TaskState.IDEA, idea).let { if (approve) it.approve(nextNumber(list)) else it }
@@ -785,7 +831,7 @@ class BoardTasks(private val project: Project) : Disposable {
     }
 
     private fun edit(ask: JsonObject, text: String, place: String) {
-        val wanted = TaskList.clean(limited(text))
+        val wanted = taskText(text)
         lateinit var edited: ListedTask
         var approve = false
         changeTask(ask, setOf(Shown.IDEA, Shown.READY), "An agent has begun with this task, so its text cannot be changed any more.") { list, task ->
@@ -845,7 +891,7 @@ class BoardTasks(private val project: Project) : Disposable {
             list.tasks.filter { it.key != task.key && it.number != null && reached(it) == Shown.STUCK }.map { it to said(it, Shown.STUCK, agentOf(it)).orEmpty() }
         }
         val onAccept = onEdt { board.onAccept }
-        val prompt = BoardPrompts.start(task, BoardPrompts.Around(list.place(task.place)?.note.orEmpty(), instructions, report, meanwhile, basis, open, onAccept), said)
+        val prompt = BoardPrompts.start(task, BoardPrompts.Around(list.place(task.place)?.note.orEmpty(), instructions, report, meanwhile, basis, open, onAccept), said).let(::forAgent)
         onEdt { link(task, manager.createWorker(WorkerSpec(BOARD_OWNER, BoardPrompts.title(task), prompt))) }
     }
 
@@ -973,8 +1019,8 @@ class BoardTasks(private val project: Project) : Disposable {
         // The agent may have forgotten how the project wants its reports by now.
         val report = checkNotNull(known).settings.report.takeIf { Files.isRegularFile(it) }?.let { FileUtil.toSystemIndependentName(root?.relativize(it).toString()) }
         val confirms = confirms(message)
-        val now = if (accepted != null) BoardPrompts.lastSteps(message, reopened = false) else BoardPrompts.message(message, report)
-        val reopened = if (accepted != null) BoardPrompts.lastSteps(message, reopened = true) else BoardPrompts.reopened(message, report)
+        val now = forAgent(if (accepted != null) BoardPrompts.lastSteps(message, reopened = false) else BoardPrompts.message(message, report))
+        val reopened = forAgent(if (accepted != null) BoardPrompts.lastSteps(message, reopened = true) else BoardPrompts.reopened(message, report))
         if (onEdt { send(task, now, reopened, confirms) }) return
         // No session knows the task any more, so a new agent gets the message with it.
         val sent = task.copy(state = TaskState.WORKING, notes = task.notes + "${today()}, ${onEdt { noteFor(message, accepted) }}")
@@ -1009,7 +1055,8 @@ class BoardTasks(private val project: Project) : Disposable {
         val key = names.key(ask.string("key").orEmpty())
         val answers = (ask["answers"] as? JsonObject)?.entrySet()?.associate { (question, answer) -> question to answer.asString }.orEmpty()
         val list = checkNotNull(known).list
-        val answered = onEdt { list.tasks.find { it.key == key }?.let(::sessionOf)?.let { manager.answer(it, answers) } }
+        val forNow = answers.mapValues { forAgent(it.value) }
+        val answered = onEdt { list.tasks.find { it.key == key }?.let(::sessionOf)?.let { manager.answer(it, forNow) } }
         if (answered == true) return
         // It was set aside, so nobody waits for the answer. It goes out like any other message, and the agent may still be about to stop.
         val message = onEdt { list.tasks.find { it.key == key }?.let(::agentOf)?.asked?.let { BoardPrompts.answers(it, answers) } }
@@ -1068,6 +1115,7 @@ class BoardTasks(private val project: Project) : Disposable {
                 addProperty("limit", manager.maxParallel)
                 addProperty("most", ClaudeGridState.MAX_PARALLEL)
             })
+            addProperty("pictures", "${GridApiAccess.baseUrl()}${GridHttpHandler.PICTURES}$pictureKey/")
             addProperty("auto", board.auto)
             add("onAccept", JsonObject().apply {
                 addProperty("how", board.onAccept.name.lowercase())

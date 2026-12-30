@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { BoardState, Bridge, Look, OnAccept, OwnButton, Skill, Task, TaskAsk } from './bridge';
+import { PICTURE } from './bridge';
 import { AcceptMenu, acceptMeans } from './Accept';
 import { Glide, LEAVE_TIME } from './Glide';
 import { useDrag } from './drag';
-import { Field } from './Field';
+import { PictureField } from './Pictures';
 import { BoardContext, Places, titleOf, useBoard, useDraft, type BoardTools, type Mode, type Shown } from './parts';
 import { HINTS, Reply, Row } from './Row';
 import { Slides } from './Slides';
@@ -29,7 +30,7 @@ interface Patch { task: Task; state: Shown; at: number; accepted: OnAccept | und
 interface Entry { task: Task; state: Shown }
 
 /** Until the list was read. */
-const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0, most: 0 }, auto: false, onAccept: { how: 'archive', prompt: '' }, done: 0 };
+const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0, most: 0 }, pictures: '', auto: false, onAccept: { how: 'archive', prompt: '' }, done: 0 };
 
 /**
  * What was sent back goes on before anything new, the oldest first. Then the approved ones in their order, `moved` if the
@@ -255,7 +256,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
   useEffect(() => bridge.tell({ do: 'present', on: presenting }), [bridge, presenting]);
 
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, counts: count(state.tasks), named: new Set(state.tasks.flatMap(({ links }) => links?.map(({ number }) => number) ?? [])), placeOf: (key) => order.split('\n').indexOf(key) + 1, hint: setHinted, auto: state.auto, onAccept: state.onAccept, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, ...drafts }),
+    () => ({ places: state.places, counts: count(state.tasks), named: new Set(state.tasks.flatMap(({ links }) => links?.map(({ number }) => number) ?? [])), placeOf: (key) => order.split('\n').indexOf(key) + 1, hint: setHinted, auto: state.auto, onAccept: state.onAccept, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, pictureAt: bridge.pictureAt, ...drafts }),
     [state.places, state.tasks, order, state.auto, state.onAccept, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, bridge, drafts],
   );
 
@@ -327,7 +328,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
           {!groups.length && state !== NOTHING && !state.problem && <p className="empty">{state.done ? 'All done. Write down what comes next.' : 'Write down what should be different. No agent touches it before you approve it.'}</p>}
         </div>
         <footer>
-          {where === 'idea' ? <><Key name="Enter" does="adds it" /><Key name={`${CTRL} Enter`} does="approves it, too" /></> : (
+          {where === 'idea' ? <><Key name="Enter" does="adds it" /><Key name={`${CTRL} Enter`} does="approves it, too" /><Key name={`${CTRL} V`} does="adds a screenshot" wide /></> : (
             <>{rows.length > 0 && <Key name="↑ ↓" does="choose" />}{chosen && <Key name="Enter" does={(chosen.state === 'ask' && !chosen.task.answerable ? ENTER.working : ENTER[chosen.state]) ?? ''} />}{chosen?.state === 'ready' && ready.length > 1 && <Key name={`${ALT} ↑ ↓`} does="moves" />}{where && chosen?.state !== 'ready' && <Key name="Esc" does="back" />}</>
           )}
           {state !== NOTHING && <span className="done">{state.done} done</span>}
@@ -351,7 +352,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
 const CTRL = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl';
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt';
 
-const Key = ({ name, does }: { name: string; does: string }) => <span className="key"><kbd>{name}</kbd> {does}</span>;
+const Key = ({ name, does, wide }: { name: string; does: string; wide?: boolean }) => <span className={wide ? 'key wide' : 'key'}><kbd>{name}</kbd> {does}</span>;
 
 function Bar({ state, limit, setAuto, setLimit }: { state: BoardState; limit: number; setAuto: (on: boolean) => void; setLimit: (to: number) => void }) {
   const { active, most } = state.agents;
@@ -424,7 +425,7 @@ function Composer({ bridge }: { bridge: Bridge }) {
   return (
     <div className="new" ref={field}>
       <div className="box">
-        <Field aria-label="New idea" placeholder="New idea, Enter adds it" value={text} onChange={(event) => setText(event.target.value)} send={add} />
+        <PictureField aria-label="New idea" placeholder="New idea, Enter adds it" value={text} write={setText} send={add} />
         {place && <Places chosen={place} choose={setWanted} />}
       </div>
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
@@ -455,6 +456,12 @@ function useDrafts(bridge: Bridge) {
         waiting.set(name, window.setTimeout(() => flush(name), DRAFT_TIME));
       },
       flushDrafts: () => [...waiting.keys()].forEach(flush),
+      // What the plugin still knows as a draft would keep them.
+      dropPictures: (text: string) => {
+        if (!PICTURE.test(text)) return;
+        [...waiting.keys()].forEach(flush);
+        bridge.tell({ do: 'drop', text });
+      },
     };
   }, [bridge]);
   useEffect(() => {

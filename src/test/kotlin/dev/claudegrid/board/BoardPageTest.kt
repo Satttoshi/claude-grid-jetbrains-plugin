@@ -29,16 +29,18 @@ class BoardPageTest {
     }
 
     @Test
-    fun `besides itself the page gets only the slides`() {
+    fun `besides itself the page gets only slides and pictures`() {
         val policy = BoardPage.html(first, "send(message)").substringAfter("Content-Security-Policy\" content=\"").substringBefore('"')
         val others = policy.split("; ").filter { "http" in it }
-        assertEquals(listOf("img-src", "media-src").map { "$it http://127.0.0.1:*/api/claude-grid/slides/" }, others)
+        val slides = "http://127.0.0.1:*/api/claude-grid/slides/"
+        assertEquals(listOf("img-src $slides http://127.0.0.1:*/api/claude-grid/pictures/", "media-src $slides"), others)
     }
 
     @Test
     fun `page and plugin speak the same version`() {
         val bridge = File("board/src/bridge.ts").readText()
         assertEquals("export const VERSION = ${BoardPage.VERSION};", Regex("export const VERSION = .*").find(bridge)?.value)
+        assertEquals("a text names a picture the same way", "export const PICTURE = /${Pictures.PATTERN}/;", Regex("export const PICTURE = .*").find(bridge)?.value)
         val colours = Regex("COLOURS = \\[(.*?)]").find(bridge)!!.groupValues[1].split(",").map { it.trim(' ', '\'') }
         val black = java.awt.Color.BLACK
         assertEquals(colours.toSet(), BoardColours(black, black, black, black, black, black, black, black, black, black, black).byName().keys)

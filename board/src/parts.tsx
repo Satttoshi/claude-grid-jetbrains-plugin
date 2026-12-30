@@ -1,6 +1,8 @@
 import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
 import type { Answer, Ask, BoardState, OwnButton, Place, Skill, Task, TaskAsk, TaskState, Tell } from './bridge';
+import { PICTURE } from './bridge';
 import { COMMAND, Field } from './Field';
+import { Picture } from './Pictures';
 import { tip } from './Tips';
 
 /** How a task is shown: like its state, or on its way out because it was accepted. */
@@ -41,6 +43,10 @@ export interface BoardTools {
   ask(ask: Ask): Promise<Answer>;
   readDraft(name: string): string;
   writeDraft(name: string, text: string): void;
+  /** The address of the picture with this name. */
+  pictureAt(name: string): string;
+  /** The user has thrown this text away, and its pictures with it. */
+  dropPictures(text: string): void;
 }
 
 export const BoardContext = createContext<BoardTools | null>(null);
@@ -82,7 +88,7 @@ function addressIn(text: string) {
 
 /**
  * Tasks and reports are Markdown, but only what helps reading is shown as such. It is always text, never HTML. A title is a
- * button and has no [links].
+ * button and has no [links] and no pictures.
  */
 export function Rich({ text, links = true }: { text: string; links?: boolean }): React.ReactNode {
   const { skills } = useBoard();
@@ -90,6 +96,9 @@ export function Rich({ text, links = true }: { text: string; links?: boolean }):
     const skill = part.startsWith('/') && skills.find(({ name }) => `/${name}` === part);
     return skill ? <span key={index} className="skill" {...tip(part, skill.means)}>{part}</span> : null;
   };
+  if (links && PICTURE.test(text)) {
+    return text.split(PICTURE).map((part, index) => (index % 2 ? <Picture key={index} name={part} /> : <Rich key={index} text={part} />));
+  }
   return text.split(MARKDOWN).map((part, index) => {
     if (part.length > 2 && part.startsWith('`')) {
       const code = part.slice(1, -1);
