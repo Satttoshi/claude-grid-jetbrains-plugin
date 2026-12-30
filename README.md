@@ -70,6 +70,10 @@ A task goes through these steps, each with its next step as a button:
 
 With **Auto mode**, the switch at the top of the board, approved tasks start by themselves as soon as an agent is free, in [their order](#the-order-of-the-tasks) and up to the same limit. What you have sent back goes on first, in the order in which you sent it. It is off until you switch it on, per project. After a restart of the IDE, or a crash, it goes on by itself: the tool window opens if there is something to do, and agents that were interrupted go on in their old session. Without auto mode they wait for you as stuck tasks. The agents share the files of the project, so set the limit to 1 if they should work one after the other. Each approval starts one agent: a task that you stop or put back waits until you start it yourself. If a task cannot be started or an error stops an agent, for example a usage limit, auto mode switches itself off and the board says why.
 
+**If you are away in auto mode**, a question does not hold up the other tasks. After two minutes without an answer, the agent takes the choice it recommends if that is easy to undo, and says so in its report. Otherwise it stops, its task is set aside under "Waits for you", and the next one begins. You can still answer there: your answer goes to the same agent as soon as one may work, before anything new starts. What Claude wants to be allowed is turned down after the same time. As long as you are typing an answer, or have chosen to answer in the pane, nothing is set aside.
+
+All agents work in the same folder. An agent that stops names the files it has changed but not committed, and the next ones are told to leave them alone.
+
 An accepted task moves to the archive and its pane is closed. While the board is not in sight, a notification tells you when something waits, and the icon of the tool window and the switch have a mark.
 
 | Key | On the board |
