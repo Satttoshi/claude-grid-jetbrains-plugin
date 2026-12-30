@@ -79,6 +79,12 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.2.1</h3>
+            <ul>
+              <li>A task you send back is among the approved ones again and no longer starts at once. "Start" sends your
+                  message to its agent; in auto mode that happens by itself as soon as an agent is free, before new
+                  tasks.</li>
+            </ul>
             <h3>1.2.0</h3>
             <ul>
               <li>New: agents show you their result as slides on the task board, with pictures, films and sounds, also from
