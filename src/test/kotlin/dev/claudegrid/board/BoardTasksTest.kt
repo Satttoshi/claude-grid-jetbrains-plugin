@@ -227,6 +227,25 @@ class BoardTasksTest : GridApiTestCase() {
         assertTrue(second in manager.activeWorkers)
     }
 
+    fun `test the limit can be set on the board`() {
+        fun limit() = tasks.picture()!!.getAsJsonObject("agents").let { it["limit"].asInt to it["most"].asInt }
+        fun set(to: Int) = assertNull(ask("limit", more = ""","to":$to"""))
+        assertEquals(ClaudeGridState.DEFAULT_MAX_PARALLEL to ClaudeGridState.MAX_PARALLEL, limit())
+        set(1)
+        assertEquals("the menu shows the same", 1 to 1, limit().first to manager.maxParallel)
+        add("Paint")
+        approve("Water")
+        auto(true)
+        assertEquals(listOf("working", "ready"), listOf("Paint", "Water").map(::state))
+        set(2)
+        settle()
+        assertEquals("auto mode uses the new place at once", listOf("working", "working"), listOf("Paint", "Water").map(::state))
+        set(1)
+        assertEquals("nobody is stopped", 1 to 2, limit().first to manager.activeWorkers.size)
+        set(99)
+        assertEquals(ClaudeGridState.MAX_PARALLEL, limit().first)
+    }
+
     // --- Sent back ---
 
     /** The first task is done, and the only agent there may be works on another one, which is returned. */

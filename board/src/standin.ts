@@ -126,7 +126,7 @@ export function standIn(): Bridge {
       { name: 'App', note: 'The app is in `app/`. Try every change with “npm run demo” and look at it in both themes.', seen: '' },
       ...['Sensors', 'Website', 'Docs'].map((name) => ({ name, note: '', seen: '' })),
     ],
-    agents: { active: 0, limit: 3 }, done: wanted.has('empty') ? 0 : 12,
+    agents: { active: 0, limit: 3, most: 8 }, done: wanted.has('empty') ? 0 : 12,
     auto: wanted.has('auto'), ...(wanted.has('rare') && { autoOff: 'Auto mode is off: an error stopped the agent of task 32 (rate_limit).', notCompared: 'The command claude was not found.', problem: '.claude-grid/board.json cannot be used: elsewhere.md is not in the project.' }),
   };
   const ears = new Set<(message: FromPlugin) => void>();
@@ -173,7 +173,7 @@ export function standIn(): Bridge {
   const picture = (): BoardState => {
     sort();
     const tasks = state.tasks.map((task) => (state.auto && task.state === 'ask' ? { ...task, aside: true } : task));
-    return structuredClone({ ...state, tasks, agents: { active: busy(), limit: 3 } });
+    return structuredClone({ ...state, tasks, agents: { ...state.agents, active: busy() } });
   };
   const publish = () => ears.forEach((hear) => hear({ is: 'state', state: picture() }));
   const start = (task: Task) => {
@@ -188,6 +188,7 @@ export function standIn(): Bridge {
 
   const change = (ask: Ask): string | null => {
     if (ask.do === 'auto') { state.auto = ask.on; delete state.autoOff; return null; }
+    if (ask.do === 'limit') { state.agents.limit = ask.to; return null; }
     if (ask.do === 'add') {
       const task: Task = { seen: '', key: `t${next}`, number: ask.approve ? next : null, place: ask.place, state: ask.approve ? 'ready' : 'idea', text: ask.text };
       state.tasks.push(task);
@@ -238,7 +239,7 @@ export function standIn(): Bridge {
       case 'edit': task.text = ask.text; task.place = ask.place; return null;
       case 'remove': state.tasks = state.tasks.filter((one) => one !== task); return null;
       case 'start':
-        if (busy() >= 3) return 'All 3 agents are busy. Start it when one of them is done.';
+        if (busy() >= state.agents.limit) return state.agents.limit === 1 ? 'The agent is busy. Start it when it is done.' : `All ${state.agents.limit} agents are busy. Start it when one of them is done.`;
         // Whoever was sent back has asked its question before.
         if (task.sent) answered.add(task.key);
         start(task);
@@ -289,9 +290,9 @@ export function standIn(): Bridge {
       }
     }
     const [sent] = state.tasks.filter((task) => task.state === 'sent').sort((one, other) => (one.sent?.at ?? 0) - (other.sent?.at ?? 0));
-    if (state.auto && sent && busy() < 3) { answered.add(sent.key); start(sent); changed = true; }
+    if (state.auto && sent && busy() < state.agents.limit) { answered.add(sent.key); start(sent); changed = true; }
     const waiting = state.comparing ? undefined : queue().find((task) => !task.held && !linksOf(task)?.some(({ holds }) => holds));
-    if (state.auto && waiting && busy() < 3) { start(waiting); changed = true; }
+    if (state.auto && waiting && busy() < state.agents.limit) { start(waiting); changed = true; }
     if (changed) publish();
   };
   if (!wanted.has('quiet')) setInterval(tick, 4000);

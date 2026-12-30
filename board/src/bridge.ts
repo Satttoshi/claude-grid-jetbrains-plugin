@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 7;
+export const VERSION = 8;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
@@ -96,7 +96,8 @@ export interface BoardState {
   /** Those of one state in their order: the approved ones as they are to start, all others as in the list. */
   tasks: Task[];
   places: Place[];
-  agents: { active: number; limit: number };
+  /** `limit`: how many may work at the same time, from 1 to `most`. The user can lower it below those that are `active`. */
+  agents: { active: number; limit: number; most: number };
   /** Approved tasks start by themselves. */
   auto: boolean;
   /** Why the plugin has switched that off. */
@@ -172,6 +173,8 @@ export type Ask =
   | (TaskAsk & { seen: string })
   | { do: 'add'; text: string; place: string; approve: boolean }
   | { do: 'auto'; on: boolean }
+  /** How many agents may work at the same time. */
+  | { do: 'limit'; to: number }
   /** Looks again which tasks depend on each other, after that has failed. */
   | { do: 'compare' }
   /** Removing a category removes its tasks as well. */

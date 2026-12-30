@@ -724,6 +724,10 @@ class BoardTasks(private val project: Project) : Disposable {
                 whyAutoOff = null
                 compareAgain()
             }
+            "limit" -> onEdt {
+                manager.maxParallel = checkNotNull(ask["to"]).asInt
+                ClaudeGridState.saveSoon(project)
+            }
             "addPlace" -> change { it.addPlace(word("name")) }
             "removePlace" -> change { list ->
                 val place = placeIn(list, word("name"))
@@ -991,6 +995,7 @@ class BoardTasks(private val project: Project) : Disposable {
             add("agents", JsonObject().apply {
                 addProperty("active", manager.activeWorkers.size)
                 addProperty("limit", manager.maxParallel)
+                addProperty("most", ClaudeGridState.MAX_PARALLEL)
             })
             addProperty("auto", board.auto)
             whyAutoOff?.let { addProperty("autoOff", it) }

@@ -28,7 +28,7 @@ interface Patch { task: Task; state: Shown; at: number }
 interface Entry { task: Task; state: Shown }
 
 /** Until the list was read. */
-const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0 }, auto: false, done: 0 };
+const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0, most: 0 }, auto: false, done: 0 };
 
 /**
  * What was sent back goes on before anything new, the oldest first. Then the approved ones in their order, `moved` if the
@@ -182,6 +182,16 @@ export function Board({ bridge }: { bridge: Bridge }) {
     }
   }, [act, bridge, choose]);
 
+  /** The limit the user has just set, until the plugin has it. */
+  const [limit, showLimit] = useState<number | null>(null);
+  const limits = useRef(0);
+  const setLimit = useCallback((to: number) => {
+    showLimit(to);
+    setNews(to === 1 ? 'One agent at a time' : `Up to ${to} agents at the same time`);
+    limits.current++;
+    void bridge.ask({ do: 'limit', to }).then(() => { if (!--limits.current) showLimit(null); });
+  }, [bridge]);
+
   const moves = useRef(0);
   const move = useCallback((key: string, before: string | null) => {
     const others = now.current.ready.filter((one) => one !== key);
@@ -289,7 +299,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
         onFocus={(event) => setWhere(event.target.closest('.new') ? 'idea' : event.target.closest('.list') ? 'list' : null)}
         onBlur={(event) => { if (!event.relatedTarget) setWhere(null); }}
       >
-        <Bar state={state} setAuto={(on) => bridge.ask({ do: 'auto', on })} />
+        <Bar state={state} limit={limit ?? state.agents.limit} setAuto={(on) => bridge.ask({ do: 'auto', on })} setLimit={setLimit} />
         {state.autoOff && <p className="problem" role="alert">{state.autoOff}</p>}
         {state.problem && <p className="problem" role="alert">{state.problem}</p>}
         <Composer bridge={bridge} />
@@ -334,8 +344,8 @@ const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt';
 
 const Key = ({ name, does }: { name: string; does: string }) => <span className="key"><kbd>{name}</kbd> {does}</span>;
 
-function Bar({ state, setAuto }: { state: BoardState; setAuto: (on: boolean) => void }) {
-  const { active, limit } = state.agents;
+function Bar({ state, limit, setAuto, setLimit }: { state: BoardState; limit: number; setAuto: (on: boolean) => void; setLimit: (to: number) => void }) {
+  const { active, most } = state.agents;
   if (!limit) return <header className="bar" />;
   return (
     <header className="bar">
@@ -343,16 +353,32 @@ function Bar({ state, setAuto }: { state: BoardState; setAuto: (on: boolean) => 
         <input type="checkbox" role="switch" checked={state.auto} onChange={(event) => setAuto(event.target.checked)} />
         Auto mode
       </label>
-      <span
-        className="agents"
-        {...tip('Agents', 'Each dot is an agent that can work at the same time. A filled one is at work. How many there are is set in the ⋮ menu above, under “Sessions Agents Can Run at Once”.')}
-      >
-        <span aria-hidden="true">{Array.from({ length: limit }, (_, at) => <i key={at} className={at < active ? 'on' : ''} />)}</span>
-        {active} of {limit} {limit === 1 ? 'agent' : 'agents'}
-      </span>
+      <div className="agents" role="group" aria-label="Agents">
+        <span className="count" {...tip('Agents', 'Each dot is an agent that can work at the same time. A filled one is at work. − and + change how many there are.')}>
+          <span aria-hidden="true">{Array.from({ length: limit }, (_, at) => <i key={at} className={at < active ? 'on' : ''} />)}</span>
+          {active} of {limit} {limit === 1 ? 'agent' : 'agents'}
+        </span>
+        <span className="steps">
+          <Step
+            name="Fewer agents" path="M3 6h6" to={limit > 1 ? limit - 1 : null} set={setLimit}
+            means={limit > 1 ? `Only ${limit - 1} may work at the same time. Those at work now go on until they are done.` : 'One is the least.'}
+          />
+          <Step
+            name="More agents" path="M3 6h6M6 3v6" to={limit < most ? limit + 1 : null} set={setLimit}
+            means={limit < most ? `Up to ${limit + 1} may work at the same time. They share the files of the project.` : `${most} are the most.`}
+          />
+        </span>
+      </div>
     </header>
   );
 }
+
+/** Changes the limit by one. Where it ends the button stays, so that it keeps the focus and can say why nothing happens. */
+const Step = ({ name, means, path, to, set }: { name: string; means: string; path: string; to: number | null; set: (to: number) => void }) => (
+  <button type="button" aria-label={name} aria-disabled={to === null} onClick={() => { if (to !== null) set(to); }} {...tip(name, means)}>
+    <svg viewBox="0 0 12 12" aria-hidden="true"><path d={path} /></svg>
+  </button>
+);
 
 /** Says that Claude is looking for tasks that depend on each other, or why it could not. */
 function Comparing({ state, again }: { state: BoardState; again: () => void }) {
