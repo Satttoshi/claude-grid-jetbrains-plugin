@@ -6,7 +6,9 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.replaceService
 import dev.claudegrid.api.Caller
 import dev.claudegrid.api.GridApi
 import dev.claudegrid.api.GridApiTestCase
@@ -15,6 +17,7 @@ import dev.claudegrid.api.string
 import dev.claudegrid.session.BOARD_OWNER
 import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSession
+import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.FakeTerminal
 import dev.claudegrid.session.SessionStatus
@@ -351,6 +354,95 @@ class BoardTasksTest : GridApiTestCase() {
         report(other)
         assertEmpty("whoever begins with it reads it", prompts())
         assertTrue("sent back: The red ones, too" in promptOf(start("Water")))
+    }
+
+    // --- After a restart of the IDE ---
+
+    /** The IDE is closed, or it crashes, and is started again. What the agents were doing is only known from what was saved. */
+    private fun restart(open: Boolean = true) {
+        val saved = memory.sessions.toList() to memory.closed.toList()
+        val old = manager
+        val factory = manager.terminalFactory
+        manager = ClaudeSessionManager(project).also { it.terminalFactory = factory; it.claudeRunning = { true } }
+        Disposer.register(testRootDisposable, manager)
+        project.replaceService(ClaudeSessionManager::class.java, manager, testRootDisposable)
+        // The next test gets the old one again.
+        old.sessions.toList().forEach { old.close(it) }
+        memory.sessions = saved.first.toMutableList()
+        memory.closed = saved.second.toMutableList()
+        terminals.clear()
+        if (open) manager.restoreIfNeeded()
+        read()
+    }
+
+    /** Its transcript has an answer of Claude. */
+    private fun answered(agent: ClaudeSession) {
+        val transcript = Files.writeString(root.resolve("${agent.id}.jsonl"), """{"type":"assistant"}""")
+        Files.writeString(ConversationTracker.dir.resolve("${agent.id}.json"), """{"session_id":"${agent.id}","transcript_path":"$transcript"}""")
+    }
+
+    fun `test in auto mode the agents go on after a restart`() {
+        manager.maxParallel = 2
+        auto(true)
+        for (title in listOf("Paint", "Sweep", "Rake")) add(title)
+        val (paint, sweep) = listOf("Paint", "Sweep").map(::begins)
+        listOf(paint, sweep).forEach(::answered)
+        manager.minimize(sweep)
+        report(paint)
+        val rake = begins("Rake").also(::answered)
+        sendBack("Paint", "Blue")
+        assertEquals(listOf("sent", "working", "working"), listOf("Paint", "Sweep", "Rake").map(::state))
+
+        restart(open = false)
+        assertTrue(tasks.hasWork())
+        assertEmpty("not before the panes are there", manager.sessions)
+
+        manager.restoreIfNeeded()
+        settle()
+        assertTrue(memory.boardAuto)
+        assertEquals(listOf("sent", "working", "working"), listOf("Paint", "Sweep", "Rake").map(::state))
+        for (id in listOf(sweep.id, rake.id)) {
+            val agent = manager.sessions.single { it.id == id }
+            assertFalse("somebody works there", agent.minimized)
+            val command = (agent.requireTerminal as FakeTerminal).commands.single()
+            assertTrue(command, "--resume $id \"" in command)
+            assertEquals(BoardPrompts.INTERRUPTED, promptOf(agent))
+        }
+        val again = begins("Rake")
+        report(again)
+        assertEquals("what was sent back is still there", listOf("working", "check"), listOf("Paint", "Rake").map(::state))
+        assertFalse("nothing was noted as stopped", "stopped" in Files.readString(list))
+    }
+
+    fun `test an agent that had no answer yet gets its task again`() {
+        auto(true)
+        add("Paint")
+        val agent = agent("Paint")
+        val prompt = promptOf(agent)
+        restart()
+        assertEquals(prompt, promptOf(agent("Paint")))
+        assertTrue((agent("Paint").requireTerminal as FakeTerminal).commands.single().contains("--resume ${agent.id} \""))
+        assertEquals("working", state("Paint"))
+    }
+
+    fun `test without auto mode nothing goes on by itself after a restart`() {
+        val agent = start("Water").also(::answered)
+        val prompt = promptOf(agent)
+        restart(open = false)
+        assertFalse(tasks.hasWork())
+        manager.restoreIfNeeded()
+        assertEquals(prompt, promptOf(agent))
+        assertFalse((manager.sessions.single().requireTerminal as FakeTerminal).commands.single().contains("--resume ${agent.id} \""))
+    }
+
+    fun `test an agent that was done stays that way after a restart`() {
+        auto(true)
+        does("approve", "Water")
+        report(begins("Water").also(::answered))
+        restart()
+        assertEquals("check", state("Water"))
+        assertTrue("it sleeps in the dock", manager.sessions.single().isDormant)
+        assertFalse(tasks.hasWork())
     }
 
     fun `test what the board remembers is saved at once`() {

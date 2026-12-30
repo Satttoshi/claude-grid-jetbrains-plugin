@@ -63,6 +63,12 @@ internal object BoardPrompts {
     fun reopened(message: String, report: String? = null): String = if (message.startsWith("/")) message else
         "This session was closed and is open again. Files may have changed since. The user has read your last report and says:\n\n$message\n\n${again(report)}"
 
+    /** For a session that was working when the IDE was closed or has crashed. It knows its conversation. */
+    const val INTERRUPTED = "The IDE was closed while you were working on your task, and this session is open again. Go on where you " +
+        "stopped. Look at what is there first (`git status`, `git log`): your last step may be half done, and commands that ran in the " +
+        "background have ended. If you had asked the user something and got no answer, ask again. When you are done or cannot go on, " +
+        "report with report_result."
+
     private fun again(report: String?) = "When that is done, report again with report_result. If there is something to see or hear, give it slides " +
         "that show how it is now; the old ones are gone." + report?.let { " What this project wants its reports to be like is in $it." }.orEmpty()
 

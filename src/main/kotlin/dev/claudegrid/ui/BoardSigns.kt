@@ -18,6 +18,7 @@ import com.intellij.ui.SystemNotifications
 import dev.claudegrid.board.BoardManager
 import dev.claudegrid.board.BoardTasks
 import dev.claudegrid.session.ClaudeGridListener
+import dev.claudegrid.session.ClaudeSessionManager
 
 /**
  * Tells the user that a task waits for them while they do not see the board: a mark on the icon of the tool window as long as
@@ -33,6 +34,9 @@ class BoardSigns(private val project: Project) : Disposable {
     private var before: Map<String, BoardTasks.Shown>? = null
     private val notifications = mutableMapOf<String, Notification>()
 
+    /** Whether it was looked if auto mode has something to go on with. */
+    private var resumed = false
+
     /** Whether the icon has the mark. */
     var marked = false
         private set
@@ -47,6 +51,11 @@ class BoardSigns(private val project: Project) : Disposable {
 
     private fun look() {
         if (!tasks.isLoaded) return
+        // Auto mode goes on after a restart of the IDE. Its agents live in the tool window, which may not have been open.
+        if (!resumed) {
+            resumed = true
+            if (!ClaudeSessionManager.getInstance(project).isRestored && tasks.hasWork()) ClaudeGridToolWindowFactory.reveal(project)
+        }
         val waiting = if (board.enabled) tasks.waiting() else emptyList()
         mark(waiting.isNotEmpty())
         val now = waiting.associate { it.name to it.state }

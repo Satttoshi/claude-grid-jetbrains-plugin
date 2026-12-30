@@ -18,6 +18,7 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.messages.Topic
 import dev.claudegrid.api.ApiFiles
 import dev.claudegrid.api.GridApiAccess
+import dev.claudegrid.board.BoardPrompts
 import dev.claudegrid.compat.EmbeddedTerminal
 import dev.claudegrid.compat.TerminalCompat
 import dev.claudegrid.state.ClaudeGridState
@@ -150,17 +151,35 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         project.messageBus.connect(this).subscribe(ProjectCloseListener.TOPIC, object : ProjectCloseListener {
             override fun projectClosing(project: Project) {
                 if (project != this@ClaudeSessionManager.project) return
-                projectClosing = true
                 // Catch a conversation switch the title listener has not seen yet, before the state is saved.
                 _sessions.forEach(::syncConversation)
+                projectClosing = true
             }
         })
     }
+
+    /** While the persisted sessions are re-created, only some of them are there. */
+    private var restoring = false
+
+    /** Agents of the board that were working when the IDE was closed, and go on once they are restored: auto mode is on. */
+    val hasInterrupted: Boolean get() = !restored && state.sessions.any(::goesOn)
+
+    private fun goesOn(s: SessionState): Boolean = s.atWork && s.outcome == null && s.owner == BOARD_OWNER && state.board && state.boardAuto
 
     /** Re-creates the persisted sessions once, when the grid is first opened (not at IDE startup). */
     fun restoreIfNeeded() {
         if (restored) return
         restored = true
+        restoring = true
+        try {
+            restoreAll()
+        } finally {
+            restoring = false
+        }
+        if (_sessions.isNotEmpty()) publisher.structureChanged()
+    }
+
+    private fun restoreAll() {
         pruneEmptyClosed()
         sweepSlides()
         for (s in state.sessions.toList()) {
@@ -168,14 +187,20 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             val name = s.name ?: nextDefaultName()
             val workDir = s.workDir ?: project.basePath ?: continue
             val conversationId = knownConversation(id, s)
-            val session = if (s.minimized) {
+            // Claude's picker would wait for the user and take no prompt.
+            val goesOn = goesOn(s) && conversationId != null
+            if (goesOn) {
+                // What its claude has never got is still in the file, and may be all there is of the task.
+                val got = !s.awaitingPrompt && ConversationTracker.hasMessages(id) == true
+                if (got || !Files.isRegularFile(ConversationTracker.promptFile(id))) writePrompt(id, BoardPrompts.INTERRUPTED)
+            }
+            if (s.minimized && !goesOn) {
                 // Dormant: started only when the user restores it from the dock.
                 add(ClaudeSession(id, name, workDir, conversationId).also { it.minimized = true; it.adopt(s) })
             } else {
-                start(id, name, workDir, conversationId, resume = true) { it.adopt(s) }
+                start(id, name, workDir, conversationId, resume = true, newPrompt = goesOn) { it.adopt(s) }
             }
         }
-        if (_sessions.isNotEmpty()) publisher.structureChanged()
     }
 
     /** "CLAUDE <n>" with the lowest n not used by another session. */
@@ -341,6 +366,11 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     /** Applies what Claude's hooks (or its title) say about the session. */
     internal fun setStatus(session: ClaudeSession, status: SessionStatus, detail: String? = null) {
         if (session !in _sessions || !session.updateStatus(status, detail)) return
+        // Whoever was at work has to be known even if the IDE crashes.
+        if (session.isWorker && !restoring && !projectClosing) {
+            persistSessions()
+            ClaudeGridState.saveSoon(project)
+        }
         publisher.sessionUpdated(session)
         if (status == SessionStatus.IDLE) putAwayFinishedWorker(session)
     }
@@ -838,6 +868,8 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     }
 
     private fun persistSessions() {
+        // From here on every claude is ended, and that is not what the next start should find.
+        if (projectClosing) return
         state.sessions = _sessions.mapTo(mutableListOf()) { it.toState() }
     }
 
@@ -858,6 +890,8 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         it.reportSummary = report?.summary
         it.reportedAt = report?.at ?: 0L
         it.reportSlides = report?.slides?.toJson()
+        it.atWork = isWorker && status.active
+        it.awaitingPrompt = isWorker && awaitingPrompt
     }
 
     /** Takes over what was saved about a session, apart from its identity and whether it is minimized. */

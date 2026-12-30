@@ -43,6 +43,12 @@ class SessionState : BaseState() {
     var reportedAt by property(0L)
     /** What it has shown with that, see [dev.claudegrid.session.Slides.toJson]. */
     var reportSlides by string()
+    /**
+     * Only for open sessions that were started for a task: it is active right now, and its prompt was not accepted yet. If that
+     * is what was saved last, the IDE was closed in the middle of it.
+     */
+    var atWork by property(false)
+    var awaitingPrompt by property(false)
     /** Only for recently closed sessions: when it was closed and at which grid position (to reopen it there). */
     var closedAt by property(0L)
     var position by property(-1)

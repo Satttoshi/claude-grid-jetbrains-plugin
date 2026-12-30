@@ -289,7 +289,8 @@ class BoardTasks(private val project: Project) : Disposable {
 
         val list = known?.takeIf { it.problem == null }?.list ?: return
         val news = onEdt {
-            if (!manager.isRestored) return@onEdt emptyList()
+            // An agent that ends together with the IDE has not come to anything.
+            if (!manager.isRestored || manager.projectClosing) return@onEdt emptyList()
             list.tasks.mapNotNull { task ->
                 val remembered = remembered(task)?.takeIf { it.session != null || it.message != null } ?: return@mapNotNull null
                 if (task.state == TaskState.DONE) return@mapNotNull null
@@ -412,8 +413,14 @@ class BoardTasks(private val project: Project) : Disposable {
     private fun next(list: TaskList): ListedTask? {
         // What was sent back comes before anything new.
         if (!board.auto || !mayBegin() || nextToSend(list) != null) return null
-        return list.tasks.find { approvedHere(it) && whyHeld(it) == null }
+        return list.tasks.find(::startsByItself)
     }
+
+    private fun startsByItself(task: ListedTask) = approvedHere(task) && whyHeld(task) == null
+
+    /** Whether auto mode has something to go on with after a restart of the IDE, once the panes are back. On the EDT. */
+    fun hasWork(): Boolean = board.enabled && board.auto && !manager.projectClosing &&
+        (manager.hasInterrupted || known?.list?.tasks.orEmpty().any { startsByItself(it) || shown(it) == Shown.SENT })
 
     /**
      * Why auto mode leaves an approved [task] to the user. Each approval starts one agent: a task that was stopped or put
