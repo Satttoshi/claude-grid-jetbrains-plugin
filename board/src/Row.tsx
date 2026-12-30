@@ -71,26 +71,29 @@ function Ties({ task }: { task: Task }) {
 export function Row({ task, state, open, hinted, trouble, point }: {
   task: Task; state: Shown; open: boolean; hinted: boolean; trouble: string | undefined; point: (key: string | null) => void;
 }) {
-  const { auto, named, onAccept, placeOf, step, toggle } = useBoard();
+  const { auto, mode, named, onAccept, placeOf, step, toggle } = useBoard();
   const title = titleOf(task.text);
   // An open question has its answers right below, so there is no step to take first.
   const inPane = state === 'ask' && !task.answerable;
   const name = open && (state === 'ask' || state === 'stuck') ? undefined : inPane ? 'Show' : STEPS[state];
+  // Not while its text is being changed: that is why it waits then.
+  const held = state === 'ready' && auto && !(open && mode === 'edit') ? task.held : undefined;
   return (
     <article
-      className={`row ${state}`} data-glide={task.key} data-state={state} data-open={open ? '' : undefined} data-hinted={hinted ? '' : undefined}
+      className={`row ${state}`} data-glide={task.key} data-state={state} data-open={open ? '' : undefined} data-hinted={hinted ? '' : undefined} data-held={held ? '' : undefined}
       onPointerEnter={() => point(task.key)} onPointerLeave={() => point(null)}
     >
       <div className="head">
-        <Glyph state={state} place={state === 'ready' ? placeOf(task.key) : undefined} accepted={!!task.accepted} name={task.accepted && (state === 'working' || state === 'sent') ? 'Accepted' : NAMES[state]} means={
+        <Glyph state={state} held={!!held} place={state === 'ready' ? placeOf(task.key) : undefined} accepted={!!task.accepted} name={held ? 'Waits for you' : task.accepted && (state === 'working' || state === 'sent') ? 'Accepted' : NAMES[state]} means={
           task.accepted && (state === 'working' || state === 'sent') ? restOfIt(task, state, auto)
+            : held ? 'Auto mode goes past it and starts the next one.'
             : state === 'ready' ? `${auto ? startOf(task) : MEANS.ready} Drag it to change the order.`
             : state === 'sent' && task.sent?.lost ? task.sent.lost
             : state === 'sent' && auto ? 'It goes on by itself as soon as an agent is free, before anything new.'
             : inPane ? `The agent ${task.permission ? 'asks to be allowed something' : 'has a question'}. You ${task.permission ? 'decide that' : 'answer it'} in its pane.` : MEANS[state]
         } />
         <button type="button" className="title" aria-expanded={open} onClick={() => toggle(task.key)}>
-          <span className="unseen">{NAMES[state]}: </span><Rich text={title} links={false} />
+          <span className="unseen">{held ? 'Waits for you' : NAMES[state]}: </span><Rich text={title} links={false} />
         </button>
         {task.number !== null && (state === 'ready' || named.has(task.number)) && <span className="number">#{task.number}</span>}
         {state === 'working' && task.since !== undefined && <Since time={task.since} />}
@@ -102,6 +105,7 @@ export function Row({ task, state, open, hinted, trouble, point }: {
           >{name}</Button>
         )}
       </div>
+      {held && <p className="held">{held}</p>}
       {state === 'ready' && <Ties task={task} />}
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
       <div className="body" inert={!open}>
@@ -135,7 +139,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
       )}
       {state === 'ready' && (
         <>
-          <p className="quiet">{auto ? startOf(task) : 'Waits until you start it.'}</p>
+          {!(auto && task.held) && <p className="quiet">{auto ? startOf(task) : 'Waits until you start it.'}</p>}
           <Buttons>
             <Button onClick={() => setMode('edit')}>Edit</Button>
             <Button onClick={() => act({ do: 'unapprove', key }, 'idea')}>Back to the ideas</Button>

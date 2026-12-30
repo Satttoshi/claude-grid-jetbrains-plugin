@@ -493,7 +493,8 @@ class BoardTasks(private val project: Project) : Disposable {
      * back would begin again at once, and a changed marker in the file could start it over and over.
      */
     private fun whyHeld(task: ListedTask): String? = when {
-        remembered(task)?.started == task.fingerprint -> "An agent has begun with it before, so it waits until you start it."
+        remembered(task)?.started == task.fingerprint ->
+            "${if (remembered(task)?.stopped == true) "You stopped its agent" else "An agent has begun with it before"}, so it waits until you start it."
         board.isEditing(task.key) -> "You have changed its text but not saved it, so it waits for you."
         else -> null
     }
@@ -859,6 +860,7 @@ class BoardTasks(private val project: Project) : Disposable {
         this.session = session.id
         started = task.fingerprint
         since = System.currentTimeMillis()
+        stopped = false
         noted = 0
         message = null
         sending = false
@@ -891,6 +893,7 @@ class BoardTasks(private val project: Project) : Disposable {
         onEdt {
             letGo(task, evenIfBusy = true)
             remember(task) {
+                stopped = working
                 session = null
                 message = null
                 sending = false

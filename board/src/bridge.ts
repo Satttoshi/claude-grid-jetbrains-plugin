@@ -79,7 +79,7 @@ export interface Task {
   permission?: string;
   /** Why it has to be approved again. */
   hint?: string;
-  /** Why auto mode does not start it, although it is approved. */
+  /** Why auto mode goes past it, although it is approved. The page marks it then. */
   held?: string;
   /** Only for an approved one, and only as long as the other task is not done. */
   links?: TaskLink[];

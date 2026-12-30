@@ -102,6 +102,7 @@ const rare = (): Omit<Task, 'seen'>[] => [
     sent: { message: 'Nice, but it is **too bright** at night.\nMake it half as bright, and /tidy when that is done.', at: minutes(4) } },
   { key: 't40', number: 40, place: 'App', state: 'sent', pane: true, text: 'Round the temperatures', said: 'They have no decimals any more.',
     sent: { message: 'Half degrees, please.', at: minutes(3), lost: 'Your message did not reach the agent. Start it, and its conversation is opened again with your message. What stands in the way may be in its pane.' } },
+  { key: 't52', number: 52, place: 'App', state: 'ready', text: 'Show how long it will rain', held: 'You stopped its agent, so it waits until you start it.' },
   { key: 't43', number: 43, place: 'Sensors', state: 'working', pane: true, since: minutes(2), text: 'Name the sensors after their rooms',
     sent: { message: 'The one in the attic is called "Room 7".', at: minutes(5) } },
   { key: 't48', number: 48, place: 'Website', state: 'stuck', pane: true, accepted: 'merge', text: 'Write the wind in words as well',
@@ -267,7 +268,7 @@ export function standIn(): Bridge {
           Object.assign(task, { state: 'sent', sent: { at: Date.now() } });
         }
         return null;
-      case 'back': Object.assign(task, { accepted: undefined, state: 'ready', held: 'An agent has begun with it before, so it waits until you start it.', said: undefined, slides: undefined, questions: undefined, since: undefined, pane: false, sent: undefined }); state.tasks = [task, ...state.tasks.filter((one) => one !== task)]; return null;
+      case 'back': Object.assign(task, { accepted: undefined, state: 'ready', held: 'You stopped its agent, so it waits until you start it.', said: undefined, slides: undefined, questions: undefined, since: undefined, pane: false, sent: undefined }); state.tasks = [task, ...state.tasks.filter((one) => one !== task)]; return null;
       case 'unsend':
         if (!task.sent) return 'It was sent in the meantime.';
         Object.assign(task, { state: task.state === 'sent' ? before.get(task.key) ?? 'check' : task.state, sent: undefined, accepted: undefined });

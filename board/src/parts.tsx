@@ -24,7 +24,7 @@ export interface BoardTools {
   act(ask: TaskAsk, as?: Shown): Promise<boolean>;
   /** The numbers of the tasks that another one names. */
   named: Set<number>;
-  /** The place of an approved task among them, from 1 on. */
+  /** The place of an approved task among them, from 1 on, or 0 if auto mode goes past it. */
   placeOf(key: string): number;
   /** Lights up a task that another one names. */
   hint(key: string | null): void;
@@ -134,11 +134,14 @@ const FINISHING: Partial<Record<Shown, React.ReactNode>> = {
   sent: <><circle cx="9" cy="9" r="7" /><path className="tick" d="M5.8 9.3l2.3 2.3 4.2-4.8" /></>,
 };
 
+/** An approved task that is `held` waits for the user. */
+const HELD = <><circle cx="9" cy="9" r="7" /><path d="M7.2 6.4v5.2M10.8 6.4v5.2" /></>;
+
 /** An approved task shows its `place` in the order instead of a dot, and one that was `accepted` its tick. */
-export const Glyph = ({ state, name, means, place, accepted }: { state: Shown; name: string; means: string; place?: number; accepted: boolean }) => (
+export const Glyph = ({ state, name, means, place, accepted, held }: { state: Shown; name: string; means: string; place?: number; accepted: boolean; held: boolean }) => (
   <span key={state} className="symbol" {...tip(name, means)}>
     <svg className="glyph" viewBox="0 0 18 18" aria-hidden="true">
-      {place ? <><circle cx="9" cy="9" r="8" /><text className={place > 9 ? 'long' : ''} x="9" y="9">{place}</text></> : (accepted && FINISHING[state]) || GLYPHS[state]}
+      {held ? HELD : place ? <><circle cx="9" cy="9" r="8" /><text className={place > 9 ? 'long' : ''} x="9" y="9">{place}</text></> : (accepted && FINISHING[state]) || GLYPHS[state]}
     </svg>
   </span>
 );

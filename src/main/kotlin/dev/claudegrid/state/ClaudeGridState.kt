@@ -126,6 +126,8 @@ class BoardTaskState : BaseState() {
      */
     var session by string()
     var started by string()
+    /** The user has stopped that session while it was at work. */
+    var stopped by property(false)
     /** When it was started or sent back the last time. */
     var since by property(0L)
     /** When the report was made that is noted in the list. */

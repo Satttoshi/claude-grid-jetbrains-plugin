@@ -127,7 +127,7 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 .row:hover { background: var(--hover); }
 .row[data-open] { background: var(--ground); border-color: var(--line); }
 .row.check[data-open] { border-color: var(--link); }
-.row:is(.ask, .stuck)[data-open] { border-color: var(--bad); }
+.row:is(.ask, .stuck, [data-held])[data-open] { border-color: var(--bad); }
 .row[data-lifted] { z-index: 2; background: var(--ground); border-color: var(--line); box-shadow: 0 6px 18px #0004; }
 .head { display: grid; grid-template-columns: 1.4rem minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; gap: .65rem; align-items: center; min-height: 2.9rem; padding: .2rem .45rem .2rem .55rem; }
 .title { text-align: start; background: none; border: 0; border-radius: 5px; padding: .4rem .2rem; margin-inline: -.2rem; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -137,6 +137,8 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 [data-open] > .head > .title { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
 .since { color: var(--quiet); font-variant-numeric: tabular-nums; padding-inline: .5rem; }
 .number { color: var(--quiet); font-variant-numeric: tabular-nums; }
+/* Why auto mode goes past it. Never cut off: without it nobody knows that something is wrong. */
+.held { padding: 0 .9rem .5rem 2.6rem; margin-top: -.4rem; color: var(--bad); font-size: .93rem; }
 /* What an approved task waits for. */
 .ties { list-style: none; padding: 0 .55rem .45rem 2.6rem; margin-top: -.4rem; color: var(--quiet); font-size: .93rem; }
 .ties li { display: flex; align-items: center; gap: .2rem; }
@@ -196,7 +198,7 @@ textarea[data-counts] { border-color: var(--accent); }
 .glyph text.long { font-size: 8.5px; }
 .ready .glyph .dot { fill: var(--link); stroke: none; }
 .glyph .turn { animation: turn 1s linear infinite; transform-origin: 9px 9px; }
-:is(.ask, .stuck) .glyph :is(circle, path) { stroke: var(--bad); }
+:is(.ask, .stuck, [data-held]) .glyph :is(circle, path) { stroke: var(--bad); }
 .check .glyph :is(circle, path) { stroke: var(--good); }
 .glyph .tick, .sent .glyph:has(.tick) :is(circle, path) { stroke: var(--good); }
 .leaving .glyph circle { fill: var(--good); stroke: var(--good); }

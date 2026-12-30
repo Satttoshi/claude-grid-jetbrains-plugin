@@ -990,7 +990,7 @@ class BoardTasksTest : GridApiTestCase() {
         begins("Water")
         does("back", "Water")
         assertEquals("the user has stopped it", "ready", state("Water"))
-        assertTrue("begun with it before" in shown("Water").string("held")!!)
+        assertTrue("the board says why", "You stopped its agent" in shown("Water").string("held")!!)
         assertEmpty(manager.sessions)
 
         val agent = start("Water")
@@ -998,6 +998,10 @@ class BoardTasksTest : GridApiTestCase() {
         write(Files.readString(list).replace("- [?]", "- [!]"))
         read()
         assertEquals("whoever changes the file cannot start it again", "ready", state("Water"))
+        assertTrue("that was not the user", "begun with it before" in shown("Water").string("held")!!)
+        auto(false)
+        assertNull("without auto mode every task waits", shown("Water").string("held"))
+        auto(true)
         assertEquals(listOf(agent), manager.sessions)
 
         does("unapprove", "Water")

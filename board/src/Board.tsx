@@ -88,7 +88,8 @@ export function Board({ bridge }: { bridge: Bridge }) {
   const groups = useMemo(() => arrange(state.tasks, patches, moved), [state.tasks, patches, moved]);
   const rows = groups.flatMap((group) => group.entries).filter((entry) => entry.state !== 'leaving');
   const ready = rows.filter((entry) => entry.state === 'ready').map(({ task }) => task.key);
-  const order = ready.join('\n');
+  // What auto mode goes past has no number: it would only seem to be the next.
+  const order = rows.filter(({ task, state: shown }) => shown === 'ready' && !(state.auto && task.held)).map(({ task }) => task.key).join('\n');
   const changed = useRef(new Map<string, number>());
   const drafts = useDrafts(bridge);
 
