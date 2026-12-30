@@ -11,3 +11,5 @@ out/
 *.crt
 node_modules/
 board/dist/
+# Tasks of the task board stay on this computer
+.claude-grid/
