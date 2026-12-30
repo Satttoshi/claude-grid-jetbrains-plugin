@@ -96,6 +96,8 @@ const rare = (): Omit<Task, 'seen'>[] => [
     questions: [{ question: 'Is a gust of one second a turn?', options: [{ label: 'Yes' }, { label: 'No' }] }] },
   { key: 't42', number: 42, place: 'App', state: 'sent', pane: true, text: 'Show the moon as well', said: 'The moon is on the start page now, with its phase.',
     sent: { message: 'Nice, but it is **too bright** at night.\nMake it half as bright, and /tidy when that is done.', at: minutes(4) } },
+  { key: 't40', number: 40, place: 'App', state: 'sent', pane: true, text: 'Round the temperatures', said: 'They have no decimals any more.',
+    sent: { message: 'Half degrees, please.', at: minutes(3), lost: 'Your message did not reach the agent. Start it, and its conversation is opened again with your message. What stands in the way may be in its pane.' } },
   { key: 't43', number: 43, place: 'Sensors', state: 'working', pane: true, since: minutes(2), text: 'Name the sensors after their rooms',
     sent: { message: 'The one in the attic is called "Room 7".', at: minutes(5) } },
   { key: 't41', number: 41, place: 'Docs', state: 'idea', text: 'Draw the wiring of the rain gauge', hint: 'It is approved in the list, but not by you on this computer.' },

@@ -45,6 +45,8 @@ class SessionState : BaseState() {
     var reportSlides by string()
     /** What it has asked while the user was away, as JSON, see [dev.claudegrid.session.ClaudeSession.setAside]. */
     var setAside by string()
+    /** The last message it was given, if Claude has not confirmed it, see [dev.claudegrid.session.ClaudeSession.delivery]. */
+    var undelivered by string()
     /**
      * Only for open sessions that were started for a task: it is active right now, and its prompt was not accepted yet. If that
      * is what was saved last, the IDE was closed in the middle of it.
@@ -109,9 +111,11 @@ class BoardTaskState : BaseState() {
     var since by property(0L)
     /** When the report was made that is noted in the list. */
     var noted by property(0L)
-    /** What the user has sent back. An agent gets it once they start the task, or from auto mode, the oldest first. */
+    /** What the user has sent back and no agent has for sure. One gets it once they start the task, or from auto mode, the oldest first. */
     var message by string()
     var messageAt by property(0L)
+    /** The message was given to the session. It is kept until Claude has confirmed that. */
+    var sending by property(false)
     /** The fingerprint of the text that Claude has compared with the other tasks since it was approved. */
     var compared by string()
 }

@@ -20,6 +20,9 @@ data class Skill(val name: String, val means: String, val hint: String?, val per
  * directory below, which it only learns once it works there. The files are only read; what stands in them is shown as text.
  */
 object Skills {
+    /** The user's `.claude`. */
+    val home: Path get() = System.getenv("CLAUDE_CONFIG_DIR")?.let(Path::of) ?: Path.of(System.getProperty("user.home"), ".claude")
+
     /** From [project] up to the root of its repository, and from [home], the user's `.claude`. */
     fun of(project: Path, home: Path): List<Skill> {
         val root = generateSequence(project) { it.parent }.firstOrNull { it.resolve(".git").exists() } ?: project

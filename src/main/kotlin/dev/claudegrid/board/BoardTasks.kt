@@ -29,6 +29,7 @@ import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.session.ClaudeSessionManager.Companion.toQuestion
 import dev.claudegrid.session.ClaudeSessionManager.Companion.toReport
+import dev.claudegrid.session.Delivery
 import dev.claudegrid.session.Outcome
 import dev.claudegrid.session.SessionReport
 import dev.claudegrid.session.SessionStatus
@@ -214,14 +215,16 @@ class BoardTasks(private val project: Project) : Disposable {
         /** What it has asked while the user was away. */
         val asked: JsonObject?,
         val exists: Boolean,
+        /** Claude has not confirmed the last message it was given. */
+        val unconfirmed: Boolean,
     )
 
     private fun agentOf(task: ListedTask): Agent? {
         val id = remembered(task)?.session ?: return null
         // Another caller may have reopened it for something else.
-        manager.sessions.find { it.id == id }?.let { return if (it.owner == BOARD_OWNER) Agent(it, it.report, it.setAside, true) else null }
+        manager.sessions.find { it.id == id }?.let { return if (it.owner == BOARD_OWNER) Agent(it, it.report, it.setAside, true, it.delivery != null) else null }
         val closed = manager.closedSessions.find { it.id == id }
-        return Agent(null, closed?.toReport(), closed?.toQuestion(), closed != null)
+        return Agent(null, closed?.toReport(), closed?.toQuestion(), closed != null, closed?.undelivered != null)
     }
 
     /** The open session that works or has worked on [task]. */
@@ -236,6 +239,8 @@ class BoardTasks(private val project: Project) : Disposable {
         val reported = agent.report?.let { if (it.outcome == Outcome.DONE) TaskState.CHECK else TaskState.STUCK }
         if (session == null) return reported ?: TaskState.STUCK
         return when {
+            // What it has reported is about the time before the message.
+            session.delivery?.pending == true -> TaskState.WORKING
             // After a restart of the IDE it only comes back to its conversation.
             session.status == SessionStatus.STARTING && !session.awaitingPrompt -> reported
             session.status.active -> TaskState.WORKING
@@ -248,7 +253,7 @@ class BoardTasks(private val project: Project) : Disposable {
 
     /** When it will be clear what is the matter with [session], unless it says so itself; null if there is nothing to wait for. */
     private fun settlesAt(session: ClaudeSession): Long? = when {
-        session.status == SessionStatus.IDLE && session.report == null -> session.statusSince + NO_REPORT_TIME
+        session.status == SessionStatus.IDLE && session.report == null && session.delivery == null -> session.statusSince + NO_REPORT_TIME
         session.status == SessionStatus.STARTING && session.awaitingPrompt -> session.statusSince + startTime
         else -> null
     }?.takeIf { it > System.currentTimeMillis() }
@@ -283,6 +288,32 @@ class BoardTasks(private val project: Project) : Disposable {
         }
     }
 
+    /**
+     * When auto mode gives [session] the message that waits for it, or null if it does not. One that has lost a message is started
+     * again for that, so nobody should be at work there, and the lost one may still come, behind what the user has typed.
+     */
+    private fun sendsAt(session: ClaudeSession?): Long? {
+        val lost = session?.delivery ?: return 0
+        if (!lost.mayRepeat) return null
+        if (lost.way == Delivery.Way.LEFT) return 0
+        val inPane = manager.userIsIn(session)
+        val at = (if (inPane) System.currentTimeMillis() else session.statusSince) + manager.confirmTime
+        if (at > System.currentTimeMillis()) lookAgain(at)
+        return at.takeUnless { inPane }
+    }
+
+    /** Why a message is still here although it was given to [agent], in one sentence; null if it was not, or is on its way. */
+    private fun whyLost(task: ListedTask, agent: Agent?): String? {
+        if (remembered(task)?.sending != true || agent?.unconfirmed != true) return null
+        val delivery = agent.session?.delivery ?: return if (board.auto) null else LOST
+        return when {
+            delivery.pending -> null
+            !delivery.confirms -> LOST_COMMAND
+            board.auto && delivery.mayRepeat -> LOST_FOR_NOW
+            else -> LOST
+        }
+    }
+
     /** Why an agent has stopped, if it did not say so itself. */
     private fun whyStopped(agent: Agent?): String {
         val session = agent?.session
@@ -298,7 +329,7 @@ class BoardTasks(private val project: Project) : Disposable {
 
     /** Notes in the list what the agents have come to. On the thread of the board. */
     private fun follow() {
-        class News(val key: String, val state: TaskState, val note: String?, val reported: Long)
+        class News(val key: String, val state: TaskState, val notes: List<String>, val reported: Long, val arrived: Boolean = false)
 
         val list = known?.takeIf { it.problem == null }?.list ?: return
         val news = onEdt {
@@ -311,13 +342,16 @@ class BoardTasks(private val project: Project) : Disposable {
                     // Somebody has decided it in the file. The session stays, but it is no longer about this task.
                     if (remembered.started == task.fingerprint) remember(task) { session = null }
                     // Whoever goes on with it reads there what was to be sent.
-                    return@mapNotNull remembered.message?.let { News(task.key, task.state, "sent back: ${BoardPrompts.line(it)}", remembered.noted) }
+                    return@mapNotNull remembered.message?.let { News(task.key, task.state, listOf("sent back: ${BoardPrompts.line(it)}"), remembered.noted) }
                 }
                 val agent = agentOf(task) ?: return@mapNotNull null
                 agent.session?.let(::settlesAt)?.let(::lookAgain)
-                val state = verdict(agent) ?: return@mapNotNull null
+                // The list says nothing of a message before Claude has it.
+                if (agent.session?.delivery?.pending == true) return@mapNotNull null
+                val arrived = remembered.message?.takeIf { remembered.sending && agent.exists && !agent.unconfirmed }
+                val state = verdict(agent) ?: TaskState.WORKING.takeIf { arrived != null } ?: return@mapNotNull null
                 val report = agent.report?.takeIf { state != TaskState.WORKING && it.at > remembered.noted }
-                val stopped = state == TaskState.STUCK && task.state == TaskState.WORKING && agent.report == null
+                val stopped = state == TaskState.STUCK && (task.state == TaskState.WORKING || arrived != null) && agent.report == null
                 // Usually a limit or the connection, so the next one would not get any further.
                 if (stopped && agent.session?.status == SessionStatus.ERROR) {
                     stopAuto("an error stopped the agent of task ${task.number} (${agent.session.statusDetail}).")
@@ -327,21 +361,25 @@ class BoardTasks(private val project: Project) : Disposable {
                     stopped -> "stopped: ${whyStopped(agent)}"
                     else -> null
                 }
-                if (state == task.state && note == null) null else News(task.key, state, note, report?.at ?: remembered.noted)
+                val notes = listOfNotNull(arrived?.let { "sent back: ${BoardPrompts.short(it)}" }, note)
+                if (state == task.state && notes.isEmpty()) null else News(task.key, state, notes, report?.at ?: remembered.noted, arrived != null)
             }
         }
         if (news.isEmpty()) return
         change { now ->
             news.fold(now) { changed, new ->
                 val task = changed.tasks.find { it.key == new.key && (it.state in begun) == (new.state in begun) } ?: return@fold changed
-                changed.replace(task, task.copy(state = new.state, notes = task.notes + listOfNotNull(new.note?.let { "${today()}, $it" })))
+                changed.replace(task, task.copy(state = new.state, notes = task.notes + new.notes.map { "${today()}, $it" }))
             }
         }
         onEdt {
             for (new in news) known?.list?.tasks?.find { it.key == new.key }?.let { task ->
                 remember(task) {
                     noted = new.reported
-                    if (new.state !in begun) message = null
+                    if (new.arrived || new.state !in begun) {
+                        message = null
+                        sending = false
+                    }
                 }
             }
             publish()
@@ -375,9 +413,14 @@ class BoardTasks(private val project: Project) : Disposable {
     /** The task whose message auto mode sends next, or null if there is none or no agent is free. On the EDT. */
     private fun nextToSend(list: TaskList): ListedTask? {
         if (!mayBegin()) return null
-        // One that is just coming back to its conversation cannot take a message yet.
-        return list.tasks.filter { shown(it) == Shown.SENT && sessionOf(it)?.status?.active != true }.minByOrNull { remembered(it)?.messageAt ?: 0 }
+        return toSend(list).filterValues { it <= System.currentTimeMillis() }.keys.minByOrNull { remembered(it)?.messageAt ?: 0 }
     }
+
+    /** The tasks whose messages auto mode sends, and when. On the EDT. */
+    private fun toSend(list: TaskList): Map<ListedTask, Long> = list.tasks.mapNotNull { task ->
+        // One that is just coming back to its conversation cannot take a message yet.
+        if (shown(task) != Shown.SENT || sessionOf(task)?.status?.active == true) null else sendsAt(sessionOf(task))?.let { task to it }
+    }.toMap()
 
     /** Goes on with the tasks that were sent back while auto mode is on and an agent is free. On the thread of the board. */
     private fun sendWaiting() {
@@ -385,17 +428,11 @@ class BoardTasks(private val project: Project) : Disposable {
             val list = known?.takeIf { it.problem == null }?.list ?: return
             var wanted = onEdt { nextToSend(list) } ?: return
             try {
-                var taken: Pair<ListedTask, String>? = null
+                var taken: ListedTask? = null
                 // The file may have changed since it was read.
-                change { now ->
-                    val (task, message) = onEdt { nextToSend(now)?.let { it to remembered(it)?.message.orEmpty() } } ?: return@change now
-                    wanted = task
-                    val sent = sending(task, message)
-                    taken = sent to message
-                    now.replace(task, sent)
-                }
-                val (sent, message) = taken ?: return
-                deliver(wanted, sent, message)
+                change { now -> now.also { taken = onEdt { nextToSend(now) } } }
+                wanted = taken ?: return
+                deliver(wanted)
             } catch (e: ProcessCanceledException) {
                 throw e
             } catch (e: Exception) {
@@ -409,14 +446,10 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private fun sentBack(message: String) = "${today()}, sent back: ${BoardPrompts.line(message)}"
 
-    /** What the list says about [task] once an agent gets [message]. */
-    private fun sending(task: ListedTask, message: String) =
-        task.copy(state = TaskState.WORKING, notes = task.notes + sentBack(BoardPrompts.short(message)))
-
     /** The task auto mode starts next, or null if there is none or no agent is free. On the EDT. */
     private fun next(list: TaskList): ListedTask? {
         // What was sent back comes before anything new, and what was approved just now may have to come before the others.
-        if (!mayBegin() || nextToSend(list) != null || comparing != null || uncompared(list).isNotEmpty()) return null
+        if (!mayBegin() || toSend(list).isNotEmpty() || comparing != null || uncompared(list).isNotEmpty()) return null
         val order = queue.of(list)
         return order.find { task -> startsByItself(task) && queue.ties(task, list, order).none { it.holds } }
     }
@@ -678,8 +711,12 @@ class BoardTasks(private val project: Project) : Disposable {
             "reply" -> reply(ask, word("message"))
             "unsend" -> onEdt {
                 val key = names.key(word("key"))
-                val task = known?.list?.tasks?.find { it.key == key && remembered(it)?.message != null } ?: throw BoardProblem("It was sent in the meantime.")
-                remember(task) { message = null }
+                val task = known?.list?.tasks?.find { it.key == key && remembered(it)?.message != null && sessionOf(it)?.delivery?.pending != true }
+                    ?: throw BoardProblem("It was sent in the meantime.")
+                remember(task) {
+                    message = null
+                    sending = false
+                }
             }
             "answer" -> answer(ask)
             "auto" -> onEdt {
@@ -753,13 +790,12 @@ class BoardTasks(private val project: Project) : Disposable {
                 throw BoardProblem(if (limit == 1) "The agent is busy. Start it when it is done." else "All $limit agents are busy. Start it when one of them is done.")
             }
         }
-        var sent: Pair<ListedTask, String>? = null
+        var sentBack = false
         val task = changeTask(ask, setOf(Shown.READY, Shown.SENT), "Only an approved task can be started.") { list, task ->
-            sent = onEdt { if (shown(task) == Shown.SENT) remembered(task)?.message else null }?.let { sending(task, it) to it }
-            list.replace(task, sent?.first ?: task.copy(state = TaskState.WORKING))
+            sentBack = onEdt { shown(task) == Shown.SENT }
+            if (sentBack) list else list.replace(task, task.copy(state = TaskState.WORKING))
         }
-        val (now, message) = sent ?: return startAgent(task, task)
-        deliver(task, now, message)
+        if (sentBack) deliver(task) else startAgent(task, task)
     }
 
     /** Lets a new agent work on [task], which is noted as such already. If that fails, the list says again what it said [before]. */
@@ -790,6 +826,14 @@ class BoardTasks(private val project: Project) : Disposable {
         since = System.currentTimeMillis()
         noted = 0
         message = null
+        sending = false
+    }
+
+    /** Its session was given the message. That is kept until Claude has confirmed it, and what was reported before is noted already. */
+    private fun handOver(task: ListedTask) = remember(task) {
+        started = task.fingerprint
+        since = System.currentTimeMillis()
+        sending = true
     }
 
     /** If [action] fails, the list says again what it said [before] it was changed to [now]. */
@@ -814,6 +858,7 @@ class BoardTasks(private val project: Project) : Disposable {
             remember(task) {
                 session = null
                 message = null
+                sending = false
             }
             queue.prepend(checkNotNull(known).list, task.number.toString())
         }
@@ -842,32 +887,47 @@ class BoardTasks(private val project: Project) : Disposable {
             val last = memory.boardTasks.maxOfOrNull { it.messageAt } ?: 0
             remember(sent) {
                 this.message = message
+                sending = false
                 messageAt = maxOf(System.currentTimeMillis(), last + 1)
             }
         }
     }
 
-    /** Gives [message] to an agent. The list says so already: [sent] is what the task was made of [before]. */
-    private fun deliver(before: ListedTask, sent: ListedTask, message: String) {
-        val said = onEdt { agentOf(before)?.report?.summary }
+    /** Gives an agent what the user has sent back. The list says so once Claude has confirmed that, see [follow]. */
+    private fun deliver(task: ListedTask) {
+        val (message, said) = onEdt { remembered(task)?.message to agentOf(task)?.report?.summary }
+        if (message == null) return
         // The agent may have forgotten how the project wants its reports by now.
         val report = checkNotNull(known).settings.report.takeIf { Files.isRegularFile(it) }?.let { FileUtil.toSystemIndependentName(root?.relativize(it).toString()) }
-        val taken = orBack(before, sent) { onEdt { send(sent, message, report) } }
-        if (!taken) startAgent(sent.copy(notes = sent.notes.dropLast(1) + "${today()}, sent back: $message"), before, said)
+        val confirms = confirms(message)
+        if (onEdt { send(task, message, report, confirms) }) return
+        // No session knows the task any more, so a new agent gets the message with it.
+        val sent = task.copy(state = TaskState.WORKING, notes = task.notes + sentBack(BoardPrompts.short(message)))
+        change { list -> list.tasks.find { it.number == task.number }?.let { list.replace(it, sent) } ?: list }
+        startAgent(sent.copy(notes = task.notes + "${today()}, sent back: $message"), task, said)
+    }
+
+    /** Whether Claude confirms [message]. It does for skills, but not for what Claude Code carries out itself. Other commands are not known here. */
+    private fun confirms(message: String): Boolean {
+        if (!message.startsWith("/")) return true
+        val name = message.drop(1).takeWhile { !it.isWhitespace() }
+        return root?.let { folder -> Skills.of(folder, Skills.home).any { it.name == name } } == true
     }
 
     /** Gives [message] to the session that knows the task, also after it was closed. False if there is none that can take it. */
-    private fun send(task: ListedTask, message: String, report: String?): Boolean {
+    private fun send(task: ListedTask, message: String, report: String?, confirms: Boolean): Boolean {
         val id = remembered(task)?.session ?: return false
         sessionOf(task)?.let { session ->
-            if (manager.sendPrompt(session, BoardPrompts.message(message, report))) return true.also { link(task, session) }
+            if (manager.sendPrompt(session, BoardPrompts.message(message, report), BoardPrompts.reopened(message, report), confirms)) {
+                return true.also { handOver(task) }
+            }
             // Its pane is there, but Claude is not: it was ended there, or the IDE was restarted.
             manager.close(session, focusNext = false, notify = false)
         }
         val closed = manager.closedSessions.find { it.id == id } ?: return false
         if (manager.whyNotReopen(closed) != null) return false
-        link(task, manager.reopenAsWorker(id, BOARD_OWNER, BoardPrompts.reopened(message, report)) ?: return false)
-        return true
+        manager.reopenAsWorker(id, BOARD_OWNER, BoardPrompts.reopened(message, report), confirms) ?: return false
+        return true.also { handOver(task) }
     }
 
     private fun answer(ask: JsonObject) {
@@ -894,11 +954,14 @@ class BoardTasks(private val project: Project) : Disposable {
     /** The name in the list of the task the page calls [name]. Only that one is still known after a restart. */
     fun keyOf(name: String): String = names.key(name)
 
+    /** Whether the message of a task has not arrived, and nothing goes on with it without the user. */
+    private fun isLost(task: ListedTask) = whyLost(task, agentOf(task)).let { it != null && it != LOST_FOR_NOW }
+
     /** A task that waits for the user. */
     internal class Waiting(val name: String, val title: String, val state: Shown, val asks: Boolean)
 
     internal fun waiting(): List<Waiting> = known?.list?.tasks.orEmpty().mapNotNull { task ->
-        val shown = shown(task)?.takeIf { it == Shown.ASK || it == Shown.CHECK || it == Shown.STUCK } ?: return@mapNotNull null
+        val shown = shown(task)?.takeIf { it == Shown.ASK || it == Shown.CHECK || it == Shown.STUCK || it == Shown.SENT && isLost(task) } ?: return@mapNotNull null
         Waiting(names.name(task.key), task.title, shown, shown == Shown.STUCK && agentOf(task)?.asked != null)
     }
 
@@ -949,10 +1012,11 @@ class BoardTasks(private val project: Project) : Disposable {
         val session = agent?.session
         if (session != null) addProperty("pane", true)
         if (task.state in begun) remembered(task)?.let { remembered ->
-            val message = remembered.message ?: return@let
+            val message = remembered.message?.takeIf { session?.delivery?.pending != true } ?: return@let
             add("sent", JsonObject().apply {
                 addProperty("message", message)
                 addProperty("at", remembered.messageAt)
+                whyLost(task, agent)?.let { addProperty("lost", it) }
             })
         }
         when (shown) {
@@ -1028,6 +1092,11 @@ class BoardTasks(private val project: Project) : Disposable {
         /** How long a shell and claude may take to start, in milliseconds. */
         private const val START_TIME = 15_000L
         private const val HELD_UP = "It has not begun yet. Claude may be asking something in its pane, for example whether this folder can be trusted."
+        private const val LOST = "Your message did not reach the agent. Start it, and its conversation is opened again with your message. What stands in the way " +
+            "may be in its pane."
+        private const val LOST_FOR_NOW = "Your message did not reach the agent. It goes out again as soon as nobody is at work in its pane."
+        private const val LOST_COMMAND = "Claude has not confirmed this command. It never does for some that it carries out itself, such as /compact, so look in its pane. " +
+            "Then take it back or start it again."
         private const val MAX_REMEMBERED = 1000
 
         /** In milliseconds. */

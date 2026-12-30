@@ -12,6 +12,7 @@ import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import dev.claudegrid.actions.ToggleAgentControlAction
+import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.Outcome
 import dev.claudegrid.session.SessionStatus
@@ -373,11 +374,126 @@ class GridApiTest : GridApiTestCase() {
         call(Caller.External, GridApi.SEND_MESSAGE, message)
         assertEquals(listOf("Also fix the landing"), terminals.last().prompts)
         assertEquals(SessionStatus.WORKING, worker.status)
+        assertNotNull("Claude has not confirmed it yet", worker.report)
+        arrive()
+        assertEquals(SessionStatus.WORKING, worker.status)
         assertNull(worker.report)
         finish(worker, "blocked")
         manager.claudeRunning = { false }
         failure(Caller.External, GridApi.SEND_MESSAGE, message)
         assertEquals(1, terminals.last().prompts.size)
+    }
+
+    private fun get(id: String) = call(Caller.External, GridApi.GET_SESSION, """{"id":"$id"}""")
+    private fun send(id: String, message: String) = call(Caller.External, GridApi.SEND_MESSAGE, """{"id":"$id","message":"$message"}""")
+
+    /** A worker that has reported and does not get the next message. */
+    private fun deafWorker(): ClaudeSession {
+        manager.confirmTime = 100
+        return createWorker().also { finish(it, "blocked"); terminals.last().losesPrompts = true }
+    }
+
+    fun `test a caller learns that its message did not arrive`() {
+        val worker = deafWorker()
+        manager.userIsIn = { true }
+        send(worker.id, "Also fix the landing").let {
+            assertEquals("working" to "sending", it.string("status") to it.string("messageState"))
+            assertNull("that is not the answer", it["report"])
+        }
+        val waiting = callLater(Caller.External, GridApi.WAIT_FOR_SESSIONS, """{"ids":["${worker.id}"]}""")
+        PlatformTestUtil.waitWithEventsDispatching("it waits for ever", { waiting.isDone }, 10)
+        val session = result(waiting).getAsJsonArray("sessions").single().asJsonObject
+        assertEquals("idle" to "not_delivered", session.string("status") to session.string("messageState"))
+        assertEquals("Also fix the landing", session.string("undeliveredMessage"))
+        assertEquals("the one from before", "Jump works", session.getAsJsonObject("report").string("summary"))
+        assertEmpty("it does not keep its place", manager.activeWorkers)
+        assertEquals("nobody closes a pane the user is in", listOf(worker), manager.sessions)
+
+        assertEquals("starting" to "sending", send(worker.id, "Also fix the landing").let { it.string("status") to it.string("messageState") })
+        assertEquals("not typed again, since it may still be in the input line", 1, terminals.first().prompts.size)
+        val again = manager.sessions.single()
+        assertEquals("Also fix the landing", Files.readString(ConversationTracker.promptFile(again.id)))
+        hook(again, "SessionStart")
+        prompt(again, "Also fix the landing")
+        assertEquals("working" to null, get(again.id).let { it.string("status") to it.string("messageState") })
+        assertNull(again.report)
+    }
+
+    fun `test claude is started again for a message that did not arrive`() {
+        val mine = manager.createSession()
+        val worker = deafWorker()
+        send(worker.id, "Also fix the landing")
+        val waiting = callLater(Caller.External, GridApi.WAIT_FOR_SESSIONS, """{"ids":["${worker.id}"]}""")
+        PlatformTestUtil.waitWithEventsDispatching("nothing happens", { manager.sessions.last() !== worker }, 10)
+        val again = manager.sessions.last()
+        assertEquals(worker.id to SessionStatus.STARTING, again.id to again.status)
+        assertTrue(terminals.last().commands.single().contains("--resume ${worker.id} \"\$(cat '${ConversationTracker.promptFile(worker.id)}')\""))
+        assertEquals("the user keeps the focus", mine.id, manager.focusedId)
+        assertEquals("nothing is lost if that fails as well", Outcome.BLOCKED, again.report?.outcome)
+        assertFalse("the caller goes on waiting for the answer", waiting.isDone)
+        manager.confirmTime = 15_000
+        hook(again, "SessionStart")
+        prompt(again, "Also fix the landing")
+        finish(again)
+        assertEquals("done", result(waiting).getAsJsonArray("sessions").single().asJsonObject.getAsJsonObject("report").string("outcome"))
+    }
+
+    fun `test a claude that is there but never takes its message gives its place back`() {
+        val worker = deafWorker()
+        send(worker.id, "/compact")
+        PlatformTestUtil.waitWithEventsDispatching("it stays at work", { worker.status == SessionStatus.IDLE }, 10)
+        assertEquals("it may have been carried out", listOf(worker), manager.sessions)
+        assertEquals("not_delivered", get(worker.id).string("messageState"))
+        manager.close(worker)
+        assertEquals("closed" to "not_delivered", get(worker.id).let { it.string("status") to it.string("messageState") })
+        call(Caller.External, GridApi.REOPEN_SESSION, """{"id":"${worker.id}","prompt":"/compact"}""")
+        val again = manager.sessions.single()
+        assertEquals("sending", get(again.id).string("messageState"))
+        hook(again, "SessionStart")
+        assertEquals(SessionStatus.STARTING, again.status)
+        PlatformTestUtil.waitWithEventsDispatching("it stays at the start", { again.status == SessionStatus.IDLE }, 10)
+        assertEquals(1, manager.sessions.size)
+        assertEquals("Jump works", again.report?.summary)
+    }
+
+    fun `test a message is not lost when the IDE is closed before Claude has it`() {
+        val worker = deafWorker()
+        manager.confirmTime = 15_000
+        send(worker.id, "Also fix the landing")
+        val saved = ClaudeGridState.getInstance(project).state.sessions.single()
+        assertEquals("Also fix the landing" to "BLOCKED", saved.undelivered to saved.outcome)
+        manager.reload(worker)
+        assertEquals("not_delivered" to "Also fix the landing", get(worker.id).let { it.string("messageState") to it.string("undeliveredMessage") })
+        val fresh = manager.sessions.single()
+        hook(fresh, "SessionStart")
+        send(fresh.id, "Also fix the landing")
+        assertEquals("this claude has never seen it", listOf("Also fix the landing"), terminals.last().prompts)
+        arrive()
+        assertNull(get(fresh.id)["messageState"])
+        assertNull(ClaudeGridState.getInstance(project).state.sessions.single().undelivered)
+    }
+
+    fun `test a worker is not reminded of a message it has not got`() {
+        val worker = createWorker()
+        hook(worker, "UserPromptSubmit")
+        hook(worker, "Stop", ""","stop_hook_active":true""")
+        assertNull(worker.report)
+        terminals.last().losesPrompts = true
+        send(worker.id, "Also fix the landing")
+        prompt(worker, "What have you done so far?")
+        assertEquals("not_delivered", get(worker.id).string("messageState"))
+        assertNull(hook(worker, "Stop", ""","stop_hook_active":false"""))
+        assertEquals(SessionStatus.IDLE, worker.status)
+    }
+
+    fun `test without hooks nothing is typed that could not be confirmed`() {
+        val worker = createWorker()
+        hook(worker, "UserPromptSubmit")
+        call(Caller.Pane(worker.id), GridApi.REPORT_RESULT, """{"outcome":"blocked","summary":"ok"}""")
+        hook(worker, "Stop")
+        worker.hasHooks = false
+        assertTrue(GridApi.REOPEN_SESSION in failure(Caller.External, GridApi.SEND_MESSAGE, """{"id":"${worker.id}","message":"Go on"}"""))
+        assertEmpty(terminals.last().prompts)
     }
 
     fun `test callers control only what they started`() {

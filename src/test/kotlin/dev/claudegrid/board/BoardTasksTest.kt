@@ -400,6 +400,214 @@ class BoardTasksTest : GridApiTestCase() {
         assertTrue("sent back: The red ones, too" in promptOf(start("Water")))
     }
 
+    // --- A message that does not arrive ---
+
+    private fun terminal(title: String) = agent(title).requireTerminal as FakeTerminal
+    private fun soon(what: String, done: () -> Boolean) = PlatformTestUtil.waitWithEventsDispatching(what, { settle(); done() }, 10)
+
+    private fun lost(title: String) = sent(title)?.string("lost")
+
+    /** The first task was sent back, but Claude does not get the message. Another one is approved. The user is in the pane if [there]. */
+    private fun loses(there: Boolean, message: String = "The red ones, too"): ClaudeSession {
+        memory.board = true
+        manager.maxParallel = 1
+        report(start("Water"))
+        add("Sweep")
+        manager.confirmTime = 100
+        manager.userIsIn = { there && "Water" in it.name }
+        terminal("Water").losesPrompts = true
+        val agent = agent("Water")
+        sendBack("Water", message)
+        return agent
+    }
+
+    fun `test a message that never reaches Claude does not hold up the next task`() {
+        val agent = loses(there = true)
+        val before = line("Water")
+        auto(true)
+        assertEquals("the report is still there", "It is done.", agent.report?.summary)
+        soon("it stays at work for ever") { state("Water") == "sent" }
+        assertEquals("The red ones, too", sent("Water").string("message"))
+        assertEquals("It is done.", shown("Water").string("said"))
+        assertTrue(lost("Water")!!, "as soon as nobody is at work in its pane" in lost("Water")!!)
+        assertEquals("nothing has happened yet", before, line("Water"))
+        assertFalse("sent back" in Files.readString(list))
+        soon("nothing else begins") { state("Sweep") == "working" }
+        assertTrue("the pane of the user stays", agent in manager.sessions)
+        assertEmpty("it goes on by itself", tasks.waiting())
+
+        manager.userIsIn = { false }
+        report(begins("Sweep"))
+        soon("it is not sent again") { state("Water") == "working" }
+        assertEquals("only once into the same pane", 1, terminals.first().prompts.size)
+        assertTrue("The red ones, too" in promptOf(agent))
+        val again = agent("Water")
+        assertNotSame(agent, again)
+        hook(again, "SessionStart")
+        prompt(again, promptOf(again))
+        settle()
+        assertNull(again.report)
+        assertTrue("sent back: The red ones, too" in Files.readString(list))
+        assertTrue(line("Water").startsWith("- [~]"))
+        report(again, summary = "Now they are.")
+        assertEquals("check" to "Now they are.", state("Water") to shown("Water").string("said"))
+    }
+
+    fun `test a message that does not arrive goes to a claude that is started again`() {
+        val agent = loses(there = false)
+        does("start", "Water")
+        assertEquals("working" to "ready", state("Water") to state("Sweep"))
+        soon("nothing happens") { agent !in manager.sessions }
+        val again = agent("Water")
+        assertEquals("it keeps its place", listOf(again), manager.activeWorkers)
+        assertEquals(agent.id, again.id)
+        assertTrue("is open again" in promptOf(again) && "The red ones, too" in promptOf(again))
+        assertEquals("It is done.", again.report?.summary)
+        assertEquals("working", state("Water"))
+        hook(again, "SessionStart")
+        prompt(again, promptOf(again))
+        settle()
+        assertEquals("working", state("Water"))
+        assertNull(again.report)
+        report(again, summary = "Now they are.")
+        assertEquals("Now they are.", shown("Water").string("said"))
+        assertEquals("said once", 1, Files.readString(list).lines().count { "sent back: The red ones, too" in it })
+        assertEquals("and the first report is not noted again", 1, Files.readString(list).lines().count { "done: It is done." in it })
+    }
+
+    fun `test what does not even reach a new claude waits for the user, and the others go on`() {
+        loses(there = false)
+        auto(true)
+        soon("nothing happens") { terminals.last() !== terminals.first() }
+        hook(agent("Water"), "SessionStart")
+        soon("it keeps its place") { state("Water") == "sent" }
+        soon("nothing else begins") { state("Sweep") == "working" }
+        assertTrue("Start it" in lost("Water")!!)
+        assertEquals(listOf("Water the roses"), tasks.waiting().map { it.title })
+        assertEquals("It is done.", agent("Water").report?.summary)
+        report(begins("Sweep"))
+        assertEquals("not over and over", "sent", state("Water"))
+        assertTrue(memory.boardAuto)
+        does("start", "Water")
+        assertEquals("working", state("Water"))
+    }
+
+    fun `test a claude that ends before it has its message is not at work`() {
+        loses(there = false)
+        does("start", "Water")
+        soon("nothing happens") { terminals.last() !== terminals.first() }
+        assertEquals("working", state("Water"))
+        hook(agent("Water"), "SessionEnd", ""","reason":"other"""")
+        settle()
+        assertEquals("sent" to "The red ones, too", state("Water") to sent("Water").string("message"))
+        assertTrue("Start it" in lost("Water")!!)
+        assertEmpty(manager.activeWorkers)
+    }
+
+    fun `test what the user types meanwhile does not count as the message`() {
+        val agent = loses(there = false)
+        manager.confirmTime = 15_000
+        does("start", "Water")
+        prompt(agent, "What have you changed so far?")
+        settle()
+        assertEquals("working" to "The red ones, too", state("Water") to sent("Water").string("message"))
+        call(Caller.Pane(agent.id), GridApi.REPORT_RESULT, """{"outcome":"done","summary":"As I said."}""")
+        assertNull(hook(agent, "Stop"))
+        settle()
+        assertEquals("the report is not the answer", "sent" to "The red ones, too", state("Water") to sent("Water").string("message"))
+        assertFalse("sent back" in Files.readString(list))
+        manager.confirmTime = 100
+        auto(true)
+        soon("it is not sent again") { agent !in manager.sessions }
+        assertEquals("working", state("Water"))
+        assertEquals("ready", state("Sweep"))
+    }
+
+    fun `test a message that arrives late is not sent twice`() {
+        val agent = loses(there = true)
+        auto(true)
+        soon("it stays at work for ever") { state("Water") == "sent" }
+        prompt(agent, terminal("Water").prompts.single())
+        settle()
+        assertEquals("working", state("Water"))
+        assertNull(sent("Water"))
+        assertNull(agent.report)
+        assertTrue("sent back: The red ones, too" in Files.readString(list))
+        manager.userIsIn = { false }
+        report(agent, summary = "Now they are.")
+        soon("the next one does not begin") { state("Sweep") == "working" }
+        assertEquals("check" to "Now they are.", state("Water") to shown("Water").string("said"))
+        assertEquals(1, terminals.first().prompts.size)
+        assertTrue(agent in manager.sessions)
+    }
+
+    fun `test a command that is not confirmed is not repeated by itself, but a skill is`() {
+        val agent = loses(there = false, message = "/compact")
+        auto(true)
+        soon("it stays at work for ever") { state("Water") == "sent" }
+        assertTrue(lost("Water")!!, "/compact" in lost("Water")!!)
+        assertTrue("it may have been carried out", agent in manager.sessions)
+        soon("nothing else begins") { state("Sweep") == "working" }
+        does("unsend", "Water")
+        assertEquals("check" to "It is done.", state("Water") to shown("Water").string("said"))
+
+        Files.writeString(Files.createDirectories(root.resolve(".claude/skills/submit")).resolve("SKILL.md"), "Submit it.")
+        report(begins("Sweep"))
+        terminal("Sweep").losesPrompts = true
+        val other = agent("Sweep")
+        sendBack("Sweep", "/submit")
+        soon("it is not sent again") { other !in manager.sessions }
+        assertEquals("/submit", promptOf(other))
+    }
+
+    fun `test what was set aside and shown stays until the answer has arrived`() {
+        memory.board = true
+        val agent = start("Water")
+        memory.boardAuto = true
+        setAside(agent)
+        assertEquals("stuck", state("Water"))
+        manager.confirmTime = 100
+        manager.userIsIn = { true }
+        terminal("Water").losesPrompts = true
+        does("answer", "Water", ""","answers":{"Which can?":"The big one"}""")
+        soon("it stays at work for ever") { state("Water") == "sent" }
+        assertNotNull(agent.setAside)
+        assertNotNull(agent.report)
+        does("unsend", "Water")
+        assertEquals("it can be answered again", "Which can?", shown("Water").getAsJsonArray("questions")[0].asJsonObject.string("question"))
+        does("answer", "Water", ""","answers":{"Which can?":"The big one"}""")
+        prompt(agent, terminal("Water").prompts.first())
+        assertNull(agent.setAside)
+        assertNull(agent.report)
+    }
+
+    fun `test a message that is on its way when the IDE is closed is sent again`() {
+        val agent = loses(there = false).also(::answered)
+        manager.confirmTime = 15_000
+        auto(true)
+        assertEquals("working", state("Water"))
+        assertNull("it is on its way", sent("Water"))
+        assertEquals("It was sent in the meantime.", ask("unsend", shown("Water")))
+        restart(open = false)
+        assertTrue(tasks.hasWork())
+        manager.confirmTime = 15_000
+        manager.restoreIfNeeded()
+        settle()
+        assertEquals("sent back", "The red ones, too", memory.boardTasks.single { it.session == agent.id }.message)
+        val again = manager.sessions.single { it.id == agent.id }
+        assertEquals("It is done.", again.report?.summary)
+        if (!again.isDormant && again.status == SessionStatus.STARTING && again.delivery?.pending != true) hook(again, "SessionStart")
+        settle()
+        assertEquals("working", state("Water"))
+        assertEquals("ready", state("Sweep"))
+        val now = agent("Water")
+        assertTrue("The red ones, too" in ((now.requireTerminal as FakeTerminal).prompts.singleOrNull() ?: promptOf(now)))
+        if (now.status == SessionStatus.STARTING) { hook(now, "SessionStart"); prompt(now, promptOf(now)); settle() }
+        assertEquals(1, Files.readString(list).lines().count { "sent back: The red ones, too" in it })
+        assertNull(now.report)
+        assertNull(memory.boardTasks.single { it.session == agent.id }.message)
+    }
+
     // --- After a restart of the IDE ---
 
     /** The IDE is closed, or it crashes, and is started again. What the agents were doing is only known from what was saved. */

@@ -3,6 +3,9 @@ package dev.claudegrid.api
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
@@ -20,7 +23,7 @@ abstract class GridApiTestCase : BasePlatformTestCase() {
     override fun setUp() {
         super.setUp()
         manager = ClaudeSessionManager.getInstance(project)
-        manager.terminalFactory = { _, workDir, name, env -> FakeTerminal(workDir, name, env, shellPath).also { terminals += it } }
+        manager.terminalFactory = { _, workDir, name, env -> FakeTerminal(workDir, name, env, shellPath).also { terminals += it; confirms(it) } }
         manager.claudeRunning = { true }
         manager.agentControl = true
     }
@@ -32,10 +35,27 @@ abstract class GridApiTestCase : BasePlatformTestCase() {
             manager.clearClosed()
             manager.agentControl = false
             manager.maxParallel = ClaudeGridState.DEFAULT_MAX_PARALLEL
+            manager.confirmTime = 15_000
+            manager.userIsIn = { false }
         } finally {
             super.tearDown()
         }
     }
+
+    /** Like the real one, the claude in [terminal] says a moment later which prompt it has got. */
+    private fun confirms(terminal: FakeTerminal) {
+        terminal.onPrompt = { text ->
+            ApplicationManager.getApplication().invokeLater {
+                manager.sessions.find { it.terminal === terminal }?.let { prompt(it, text) }
+            }
+        }
+    }
+
+    /** Claude has got [text], from whomever. */
+    internal fun prompt(session: ClaudeSession, text: String) = hook(session, "UserPromptSubmit", ""","prompt":${JsonPrimitive(text)}""")
+
+    /** What was sent has arrived. */
+    protected fun arrive() = PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
     internal fun request(caller: Caller, method: String, params: String = "{}"): CompletableFuture<JsonObject?> =
         GridApi.getInstance(project).mcp.handle(parse("""{"jsonrpc":"2.0","id":1,"method":"$method","params":$params}"""), caller)

@@ -74,6 +74,7 @@ export function Row({ task, state, open, hinted, trouble, point }: {
       <div className="head">
         <Glyph state={state} place={state === 'ready' ? placeOf(task.key) : undefined} name={NAMES[state]} means={
           state === 'ready' ? `${auto ? startOf(task) : MEANS.ready} Drag it to change the order.`
+            : state === 'sent' && task.sent?.lost ? task.sent.lost
             : state === 'sent' && auto ? 'It goes on by itself as soon as an agent is free, before anything new.'
             : inPane ? `The agent ${task.permission ? 'asks to be allowed something' : 'has a question'}. You ${task.permission ? 'decide that' : 'answer it'} in its pane.` : MEANS[state]
         } />
@@ -137,7 +138,8 @@ function Body({ task, state }: { task: Task; state: Shown }) {
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
           {task.sent && <p className="message"><Rich text={task.sent.message} /></p>}
-          <p className="quiet">{auto ? 'Goes on by itself as soon as an agent is free, before anything new.' : 'Waits with your message until you start it.'}</p>
+          {task.sent?.lost ? <p><Rich text={task.sent.lost} /></p>
+            : <p className="quiet">{auto ? 'Goes on by itself as soon as an agent is free, before anything new.' : 'Waits with your message until you start it.'}</p>}
           <Buttons>
             <Button onClick={() => takeBack(task)}>Take back</Button>
             {show}

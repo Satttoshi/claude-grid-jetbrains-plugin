@@ -169,7 +169,8 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     /** Agents of the board that were working when the IDE was closed, and go on once they are restored: auto mode is on. */
     val hasInterrupted: Boolean get() = !restored && state.sessions.any(::goesOn)
 
-    private fun goesOn(s: SessionState): Boolean = s.atWork && s.outcome == null && s.owner == BOARD_OWNER && state.board && state.boardAuto
+    /** One that has not confirmed its last message gets that from the board, and has nothing else to do. */
+    private fun goesOn(s: SessionState): Boolean = s.atWork && s.outcome == null && s.undelivered == null && s.owner == BOARD_OWNER && state.board && state.boardAuto
 
     /** Re-creates the persisted sessions once, when the grid is first opened (not at IDE startup). */
     fun restoreIfNeeded() {
@@ -260,16 +261,88 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         publisher.structureChanged()
     }
 
-    /** Submits [text] as the next prompt of an idle session. Returns false if its claude cannot take it right now. */
-    fun sendPrompt(session: ClaudeSession, text: String): Boolean {
+    // --- Messages for a claude that is running ---
+
+    /** How long Claude may take to confirm a message, in milliseconds. Replaced in tests. */
+    internal var confirmTime = CONFIRM_TIME
+
+    /**
+     * Gives [text] to an idle session as its next prompt. Returns false if its claude cannot take it right now. True does not mean
+     * that Claude has it: until it says so ([prompted]), the message is the [ClaudeSession.delivery] of the session, which keeps
+     * its report and counts as working. If nothing comes, its claude is started again with [again]. That happens at once if the
+     * last message got lost in the same claude, because it may still be in the input line.
+     */
+    fun sendPrompt(session: ClaudeSession, text: String, again: String = text, confirms: Boolean = !text.startsWith("/")): Boolean {
         val terminal = session.terminal ?: return false
         if (session !in _sessions || session.status != SessionStatus.IDLE && session.status != SessionStatus.ERROR) return false
-        if (!claudeRunning(session) || !terminal.sendPrompt(text)) return false
-        // The old verdict is about the previous prompt.
-        session.report = null
-        session.setAside = null
+        if (session.delivery != null && session.delivery?.way != Delivery.Way.LEFT) return startAgain(session, Delivery(text, again, confirms, Delivery.Way.STARTED))
+        if (!session.hasHooks || !claudeRunning(session) || !terminal.sendPrompt(text)) return false
+        val delivery = Delivery(text, again, confirms).also { session.delivery = it }
         persistSessions()
-        setStatus(session, SessionStatus.WORKING)
+        setStatus(session, SessionStatus.WORKING, "waiting for Claude to take the message")
+        watch(session, delivery)
+        return true
+    }
+
+    /** Claude has got [prompt]: the message it was given, or something the user has typed in its pane. */
+    internal fun prompted(session: ClaudeSession, prompt: String) {
+        val delivery = session.delivery ?: return forgetSetAside(session)
+        if (delivery.isIn(prompt)) {
+            session.delivery = null
+            // What it has said before is about the last prompt.
+            session.report = null
+            session.setAside = null
+        } else {
+            delivery.pending = false
+        }
+        persistSessions()
+        ClaudeGridState.saveSoon(project)
+        publisher.sessionUpdated(session)
+    }
+
+    /** The claude of [session] is there. If it was started with a message, it takes that right away. */
+    internal fun claudeStarted(session: ClaudeSession) {
+        val delivery = session.delivery?.takeIf { it.way == Delivery.Way.STARTED && session.awaitingPrompt } ?: return
+        delivery.pending = true
+        watch(session, delivery)
+    }
+
+    /** Sees to it that [session] does not wait forever for Claude to confirm [delivery]. */
+    private fun watch(session: ClaudeSession, delivery: Delivery) {
+        AppExecutorUtil.getAppScheduledExecutorService().schedule({
+            onEdt {
+                if (session !in _sessions || session.delivery !== delivery || !delivery.pending || projectClosing) return@onEdt
+                // It is doing something, perhaps with the message.
+                if (session.busy) watch(session, delivery) else notArrived(session, delivery)
+            }
+        }, confirmTime, TimeUnit.MILLISECONDS)
+    }
+
+    private fun notArrived(session: ClaudeSession, delivery: Delivery) {
+        val inPane = userIsIn(session)
+        LOG.info("Claude has not confirmed a message (${delivery.way}, command: ${!delivery.confirms}, minimized: ${session.minimized}, user in the pane: $inPane)")
+        // Whoever is typing there must not lose that. And a command may have been carried out.
+        if (delivery.way == Delivery.Way.TYPED && delivery.confirms && !inPane && session.status == SessionStatus.WORKING) {
+            try {
+                if (startAgain(session, Delivery(delivery.text, delivery.again, delivery.confirms, Delivery.Way.STARTED))) return
+            } catch (e: Exception) {
+                return LOG.warn("Cannot start claude again for a message", e)
+            }
+        }
+        delivery.pending = false
+        session.awaitingPrompt = false
+        if (session.status == SessionStatus.WORKING || session.status == SessionStatus.STARTING) {
+            setStatus(session, SessionStatus.IDLE, "the last message did not arrive")
+        }
+        persistSessions()
+        publisher.sessionUpdated(session)
+    }
+
+    /** Ends the claude of [session] and starts it in the same conversation with [delivery]. Returns false if it would not know that conversation. */
+    private fun startAgain(session: ClaudeSession, delivery: Delivery): Boolean {
+        if (session.conversationId == null || ConversationTracker.hasMessages(session.id) == false) return false
+        writePrompt(session.id, delivery.again)
+        replace(session, delivery)
         return true
     }
 
@@ -460,8 +533,8 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     fun report(session: ClaudeSession, outcome: Outcome, summary: String, slides: Slides? = null) {
         if (session !in _sessions) return
         session.report = SessionReport(outcome, summary, System.currentTimeMillis(), slides)
-        // It has found a way without the answer.
-        if (outcome == Outcome.DONE) session.setAside = null
+        // It has found a way without the answer, unless that is on its way.
+        if (outcome == Outcome.DONE && session.delivery == null) session.setAside = null
         persistSessions()
         publisher.sessionUpdated(session)
         if (slides != null) sweepSlides()
@@ -496,6 +569,8 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     /** Applies what Claude's hooks (or its title) say about the session. */
     internal fun setStatus(session: ClaudeSession, status: SessionStatus, detail: String? = null) {
         if (session !in _sessions || !session.updateStatus(status, detail)) return
+        // Something else has ended there, and the message was not a part of it. Or nobody is there any more who could take it.
+        if (!status.active) session.delivery?.takeIf { it.way == Delivery.Way.TYPED || status == SessionStatus.EXITED }?.pending = false
         // Whoever was at work has to be known even if the IDE crashes.
         if (session.isWorker && !restoring && !projectClosing) {
             persistSessions()
@@ -528,17 +603,15 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     /**
      * Reopens a closed session for [owner], whoever started it: it resumes its conversation, works on [prompt] right away
      * and reports to [owner] from now on. The user keeps the focus they have. There must be nothing in the way, see
-     * [whyNotReopen].
+     * [whyNotReopen]. What it has reported before is kept until Claude has the prompt; [confirms] tells whether it says so.
      */
-    fun reopenAsWorker(id: String, owner: String, prompt: String): ClaudeSession? {
+    fun reopenAsWorker(id: String, owner: String, prompt: String, confirms: Boolean = !prompt.startsWith("/")): ClaudeSession? {
         restoreIfNeeded()
         if (state.closed.none { it.id == id }) return null
         writePrompt(id, prompt)
         val session = resumeClosed(id, newPrompt = true) {
             it.owner = owner
-            // The old verdict is about the previous prompt.
-            it.report = null
-            it.setAside = null
+            it.delivery = Delivery(prompt, confirms = confirms, way = Delivery.Way.STARTED)
         } ?: return null
         showWorker()
         return session
@@ -634,7 +707,12 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             ConversationTracker.PANE_ENV to session.id,
             ConversationTracker.DIR_ENV to ConversationTracker.dir.toString(),
         ) + GridApiAccess.getInstance(project).paneEnv(session.id)
-        val terminal = terminalFactory(project, session.workDir, session.name, env)
+        val terminal = try {
+            terminalFactory(project, session.workDir, session.name, env)
+        } catch (e: Throwable) {
+            session.delivery?.pending = false
+            throw e
+        }
         session.attach(terminal)
         val conversation = session.conversationId
         session.pristine = !resume && conversation != null
@@ -730,7 +808,8 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     }
 
     internal fun settleInterrupted(session: ClaudeSession) {
-        if (session.status == SessionStatus.WORKING && !session.busy && !session.inBackground) {
+        // As long as a message is on its way, something else sees to it that this ends.
+        if (session.status == SessionStatus.WORKING && !session.busy && !session.inBackground && session.delivery?.pending != true) {
             setStatus(session, SessionStatus.IDLE, "turn ended without a result, probably interrupted")
         }
     }
@@ -820,19 +899,33 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     /** Session ids whose old claude is shutting down for a reload; a second reload meanwhile is ignored. */
     private val reloading = mutableSetOf<String>()
 
-    private fun replace(session: ClaudeSession) {
+    /** With a [delivery], claude starts with that, also if the session was minimized, and the user keeps the focus they have. */
+    private fun replace(session: ClaudeSession, delivery: Delivery? = null) {
         val position = _sessions.indexOf(session)
         if (position < 0) return
         syncConversation(session)
         val fresh = ClaudeSession(session.id, session.name, session.workDir, session.conversationId).also {
             it.adopt(session.toState())
-            it.minimized = session.minimized
+            it.minimized = session.minimized && delivery == null
             it.lastMessage = session.lastMessage
+            if (delivery != null) it.delivery = delivery
         }
         // Kill the old process first so the old and the new claude never write the same conversation at once.
         _sessions.removeAt(position)
         Disposer.dispose(session)
         add(fresh, position)
+        if (delivery != null) {
+            try {
+                launch(fresh, resume = true, newPrompt = true)
+            } catch (e: Exception) {
+                // Only the dock can show one without a terminal.
+                fresh.minimized = true
+                throw e
+            } finally {
+                showWorker()
+            }
+            return
+        }
         if (!fresh.minimized) launch(fresh, resume = true)
         persistSessions()
         publisher.structureChanged()
@@ -1022,6 +1115,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         it.reportedAt = report?.at ?: 0L
         it.reportSlides = report?.slides?.toJson()
         it.setAside = setAside?.toString()
+        it.undelivered = delivery?.text
         it.atWork = isWorker && status.active
         it.awaitingPrompt = isWorker && awaitingPrompt
     }
@@ -1036,6 +1130,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         permissionMode = s.permissionMode
         report = s.toReport()
         setAside = s.toQuestion()
+        delivery = s.undelivered?.let { Delivery(it, way = Delivery.Way.LEFT) }
     }
 
     override fun dispose() {
@@ -1054,6 +1149,9 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
         /** How long after Claude's title went idle a turn without a Stop hook counts as interrupted. */
         private const val INTERRUPT_CHECK_SECONDS = 3L
+
+        /** In milliseconds. Claude confirms a message within a second, but the IDE or a very long conversation can be slow. */
+        private const val CONFIRM_TIME = 15_000L
 
         /** How long a question waits on the board before it goes back to its pane. Claude Code ends a hook after ten minutes. */
         internal const val QUESTION_SECONDS = 9 * 60L

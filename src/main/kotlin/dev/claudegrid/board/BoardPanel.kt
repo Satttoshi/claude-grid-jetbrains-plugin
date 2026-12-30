@@ -218,8 +218,7 @@ class BoardPanel(
         val start = Path.of(project.basePath ?: return)
         val application = ApplicationManager.getApplication()
         application.executeOnPooledThread {
-            val home = System.getenv("CLAUDE_CONFIG_DIR")?.let(Path::of) ?: Path.of(System.getProperty("user.home"), ".claude")
-            val skills = Skills.of(start, home)
+            val skills = Skills.of(start, Skills.home)
             application.invokeLater({ tell("skills") { add("skills", GSON.toJsonTree(skills)) } }, { gone })
         }
     }

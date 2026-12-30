@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 6;
+export const VERSION = 7;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
@@ -72,8 +72,11 @@ export interface Task {
   held?: string;
   /** Only for an approved one, and only as long as the other task is not done. */
   links?: TaskLink[];
-  /** What the user has sent back and no agent has got yet, and when, in milliseconds. */
-  sent?: { message: string; at: number };
+  /**
+   * What the user has sent back and no agent has got yet, and when, in milliseconds. `lost`: it was given to its agent, but did
+   * not arrive there. That says why, and how it goes on.
+   */
+  sent?: { message: string; at: number; lost?: string };
   /** When the agent has started, in milliseconds. */
   since?: number;
   /** It has a pane, open or in the dock. */

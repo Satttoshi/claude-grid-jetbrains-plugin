@@ -42,7 +42,18 @@ class FakeTerminal(
     val prompts = mutableListOf<String>()
     var acceptsPrompts = true
 
-    override fun sendPrompt(text: String): Boolean = acceptsPrompts.also { if (it) prompts += text }
+    /** The terminal takes a prompt, but Claude never gets it, for example because a dialog is open in the pane. */
+    var losesPrompts = false
+
+    /** Called with every prompt that Claude gets. */
+    var onPrompt: (String) -> Unit = {}
+
+    override fun sendPrompt(text: String): Boolean {
+        if (!acceptsPrompts) return false
+        prompts += text
+        if (!losesPrompts) onPrompt(text)
+        return true
+    }
 
     override fun onTerminated(callback: () -> Unit) {
         terminatedCallbacks += callback

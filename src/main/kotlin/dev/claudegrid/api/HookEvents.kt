@@ -14,6 +14,7 @@ internal class HookEvents(private val manager: ClaudeSessionManager) {
      */
     fun handle(paneId: String, event: JsonObject): CompletableFuture<JsonObject?> {
         val session = manager.sessions.find { it.id == paneId } ?: return CompletableFuture.completedFuture(null)
+        session.hasHooks = true
         val question = event.get("tool_input") as? JsonObject
         if (event.string("hook_event_name") == "PreToolUse" && event.string("tool_name") != "ExitPlanMode" && question != null) {
             return manager.takeQuestion(session, question)
@@ -31,11 +32,12 @@ internal class HookEvents(private val manager: ClaudeSessionManager) {
             // command starts claude again. In other states it only switched or compacted its conversation.
             "SessionStart" -> if (session.status == SessionStatus.STARTING || session.status == SessionStatus.EXITED) {
                 manager.setStatus(session, if (session.awaitingPrompt) SessionStatus.STARTING else SessionStatus.IDLE)
+                manager.claudeStarted(session)
             }
             "UserPromptSubmit" -> {
                 session.awaitingPrompt = false
-                manager.forgetSetAside(session)
                 working(session)
+                manager.prompted(session, event.string("prompt").orEmpty())
             }
             // A question and a plan ask the user something without a permission request being involved.
             "PreToolUse" -> if (event.string("tool_name") == "ExitPlanMode") needsInput(session, "plan approval", "It has a plan and wants to begin with it.")
@@ -91,7 +93,8 @@ internal class HookEvents(private val manager: ClaudeSessionManager) {
 
     private fun stopped(session: ClaudeSession, event: JsonObject): JsonObject? {
         session.lastMessage = event.string("last_assistant_message") ?: session.lastMessage
-        val unreported = session.isWorker && session.report == null
+        // What it was sent and has not got is nothing it could report on.
+        val unreported = session.isWorker && session.report == null && session.delivery == null
         // Whoever started the worker waits for its verdict, so it is reminded once. stop_hook_active: it already was.
         if (unreported && event.get("stop_hook_active")?.asBoolean != true) {
             return json {

@@ -81,6 +81,12 @@ class ClaudeSession(
     /** Started or resumed with a prompt that Claude has not accepted yet: an idle title does not mean it is finished. */
     internal var awaitingPrompt: Boolean = false
 
+    /** The message it was given last, until Claude has confirmed it. */
+    internal var delivery: Delivery? = null
+
+    /** Its claude has called a hook, so it can confirm a message as well. */
+    internal var hasHooks: Boolean = false
+
     /** Claude ended its turn but background tasks will wake it up again. */
     internal var inBackground: Boolean = false
 

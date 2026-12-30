@@ -209,7 +209,8 @@ internal class GridApi(private val project: Project) : Disposable {
         GridTool(
             SEND_MESSAGE,
             "Send a follow-up prompt to a session you started. Only works while it is idle or stopped with an error; it then " +
-                "has to report again.",
+                "has to report again. The answer comes before Claude has confirmed the message, so look at messageState once the " +
+                "session has settled ($WAIT_FOR_SESSIONS).",
             """{"type":"object","properties":{"id":{"type":"string"},"message":{"type":"string"}},"required":["id","message"]}""",
         ) { caller, arguments -> CompletableFuture.completedFuture(sendMessage(caller, arguments)) },
         GridTool(
@@ -370,9 +371,12 @@ internal class GridApi(private val project: Project) : Disposable {
         // An active session cannot take a message anyway, which is the better answer.
         if (!session.status.active) checkLimit()
         if (!manager.sendPrompt(session, required(arguments, "message"))) {
-            throw ToolException("\"${session.name}\" cannot take a message now (${session.status.id}); it has to be idle")
+            val idle = session.status == SessionStatus.IDLE || session.status == SessionStatus.ERROR
+            throw ToolException("\"${session.name}\" cannot take a message now (${session.status.id}); " +
+                if (idle) "$CLOSE_SESSION and then $REOPEN_SESSION with the message as its prompt may work" else "it has to be idle")
         }
-        return describe(session, true)
+        // Its claude may have been started again for that, which makes it another object.
+        return describe(session.id)
     }
 
     private fun waitForSessions(arguments: JsonObject): CompletableFuture<JsonObject> {
@@ -459,7 +463,11 @@ internal class GridApi(private val project: Project) : Disposable {
         addProperty("startedBy", session.owner ?: "user")
         addProperty("minimized", session.minimized)
         addProperty("markedDone", session.done)
-        session.report?.let { add("report", describe(it)) }
+        val delivery = session.delivery
+        if (delivery != null) addProperty("messageState", if (delivery.pending) "sending" else NOT_DELIVERED)
+        if (full && delivery?.pending == false) addProperty("undeliveredMessage", delivery.text.take(MAX_MESSAGE))
+        // As long as a message is on its way, nobody should take the report on the last one for the answer.
+        session.report?.takeIf { delivery?.pending != true }?.let { add("report", describe(it)) }
         if (full) session.lastMessage?.let { addProperty("lastMessage", it.take(MAX_MESSAGE)) }
     }
 
@@ -471,6 +479,10 @@ internal class GridApi(private val project: Project) : Disposable {
         addProperty("settled", true)
         addProperty("startedBy", session.owner ?: "user")
         addProperty("markedDone", session.done)
+        session.undelivered?.let {
+            addProperty("messageState", NOT_DELIVERED)
+            addProperty("undeliveredMessage", it.take(minOf(maxSummary, MAX_MESSAGE)))
+        }
         session.toReport()?.let { add("report", describe(it, maxSummary)) }
     }
 
@@ -508,6 +520,7 @@ internal class GridApi(private val project: Project) : Disposable {
         const val DEFAULT_WAIT_SECONDS = 30 * 60L
         private const val MAX_TITLE = 80
         private const val MAX_MESSAGE = 4000
+        private const val NOT_DELIVERED = "not_delivered"
         private const val DEFAULT_CLOSED_LIMIT = 20
         private const val MAX_CLOSED_LIMIT = 100
 
@@ -532,7 +545,9 @@ internal class GridApi(private val project: Project) : Disposable {
 
         private const val STATUS_HELP = "Status: starting (for more than a minute: probably waiting at a trust or login dialog), " +
             "working, needs_input (the user has to answer in the pane), idle (turn finished; see report), error (API error, see " +
-            "statusDetail), exited (claude quit), dormant (not started since the IDE restarted), closed."
+            "statusDetail), exited (claude quit), dormant (not started since the IDE restarted), closed. messageState is there " +
+            "until Claude has confirmed the last message or prompt it was given later: sending, or $NOT_DELIVERED. Then the report " +
+            "is still the one from before; send the message again."
 
         private const val CONTROLLER_INSTRUCTIONS = "Claude Grid shows several Claude Code sessions side by side in the user's " +
             "JetBrains IDE. With these tools you can hand tasks to new sessions there, e.g. to work through a task list, and follow " +

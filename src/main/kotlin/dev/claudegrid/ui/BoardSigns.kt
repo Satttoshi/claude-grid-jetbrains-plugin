@@ -82,6 +82,7 @@ class BoardSigns(private val project: Project) : Disposable {
         val what = when (task.state) {
             BoardTasks.Shown.ASK -> "An agent has a question"
             BoardTasks.Shown.CHECK -> "An agent is done"
+            BoardTasks.Shown.SENT -> "A message did not reach its agent"
             else -> if (task.asks) "A task was set aside until you answer" else "An agent is stuck"
         }
         notifications[task.name] = NotificationGroupManager.getInstance().getNotificationGroup(GROUP)
