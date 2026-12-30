@@ -79,6 +79,16 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.6.0</h3>
+            <ul>
+              <li>New: paste a screenshot into the text fields of the task board, with <code>Cmd+V</code> or
+                  <code>Ctrl+V</code>: into a new idea, an edit, a message to an agent or your own answer to a question. It
+                  appears below the text, where a click enlarges it and the cross removes it. The agent is told to look at
+                  it.</li>
+              <li>The pictures are files in <code>.claude-grid/pictures/</code>, beside the task list. One is deleted when no
+                  task, message or draft has it any more; what is in the archive stays.</li>
+              <li>An idea needs a few words now, since they are its title.</li>
+            </ul>
             <h3>1.5.0</h3>
             <ul>
               <li>New: you decide what happens when you accept a task, with "When you accept" at the top of the board. Its agent
