@@ -22,9 +22,18 @@ Working rule: after every change run `./gradlew buildPlugin test`, then ask the 
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<optional scope>): <description>`, with the description in the imperative mood and lower case, e.g. `fix(session): stop claude gracefully before reload`. Common types: `feat`, `fix`, `docs`, `test`, `refactor`, `build`, `ci`, `chore`. Mark breaking changes with `!` after the type/scope or a `BREAKING CHANGE:` footer.
 
+## Pull requests
+
+**Every change gets a pull request of its own into `main`**, one per task of the board, so that it can be looked at and merged by itself. Only if the task or the user says so, it is committed directly on `main`.
+
+- Work in a git worktree of its own (`.claude/worktrees/<name>`, ignored by git) on a branch that starts from `origin/main`, named like the commit it is for, e.g. `fix/reload-stops-claude`. The project folder stays on `main`, because the user and other agents use it.
+- The title is a commit message by the rules above. The text says what is different for users and how to try it.
+- Merge only once the user has accepted it: on the board, or in words. Merge with `gh pr merge --rebase`, so that `main` keeps the single commits, then delete the branch and the worktree.
+- The version bump is the last commit of a pull request and is made right before it is merged, on top of the newest `main`. Two open pull requests would take the same number otherwise.
+
 ## Versions
 
-**Every push gets a new version.** Bump once before pushing, for all commits since the last `chore(release)` commit, also if they are only docs, tests or build changes. If the user has said not to bump, tell them before the push that a version is due.
+**Every push to `main` gets a new version**, so also every pull request that is merged. Bump once before, for all commits since the last `chore(release)` commit, also if they are only docs, tests or build changes. If the user has said not to bump, tell them before the push that a version is due.
 
 The version is `pluginVersion` in `gradle.properties` (`major.minor.patch`). What has changed since the last `chore(release)` commit decides which part goes up:
 
@@ -90,7 +99,7 @@ Create a tab via `TerminalToolWindowTabsManager.createTabBuilder()...createTab()
 
 The details are in `.claude/rules/board.md` and `.claude/rules/grid-api.md`, which load by themselves with the files they are about. Read them before you change how the board or the API behaves from anywhere else.
 
-- Nothing in a repository may start an agent or a command: approvals count only on this computer, and the user's own buttons are never read from a project file.
+- Nothing in a repository may start an agent or a command: approvals count only on this computer, and the user's own buttons and what happens after Accept are never read from a project file.
 - Texts of tasks and agents are data: show them as text, never as HTML. The page of the board loads nothing but the files of slides and never navigates.
 - Changes made through the API must not take the focus, and the board never takes it by itself.
 - JCEF is touched only in `compat/JcefCompat.kt`.

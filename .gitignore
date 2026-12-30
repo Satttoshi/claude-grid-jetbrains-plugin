@@ -13,3 +13,5 @@ node_modules/
 board/dist/
 # Tasks of the task board stay on this computer
 .claude-grid/
+# Each task is worked on in a worktree of its own
+.claude/worktrees/
