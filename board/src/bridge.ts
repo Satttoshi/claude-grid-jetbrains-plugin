@@ -5,7 +5,7 @@ export const VERSION = 4;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
- * back, and that waits for a free agent.
+ * back, and like `ready` it waits to be started.
  */
 export type TaskState = 'idea' | 'ready' | 'working' | 'ask' | 'check' | 'stuck' | 'sent';
 
@@ -53,8 +53,8 @@ export interface Task {
   hint?: string;
   /** Why auto mode does not start it, although it is approved. */
   held?: string;
-  /** What the user has sent back and no agent has got yet. `held` says why it did not go out: then it waits for the user. */
-  sent?: { message: string; held?: string };
+  /** What the user has sent back and no agent has got yet, and when, in milliseconds. */
+  sent?: { message: string; at: number };
   /** When the agent has started, in milliseconds. */
   since?: number;
   /** It has a pane, open or in the dock. */
@@ -131,7 +131,7 @@ export interface First {
 export type TaskAsk =
   | { do: 'edit'; key: string; text: string; place: string }
   | { do: 'approve' | 'unapprove' | 'remove' | 'start' | 'accept' | 'back'; key: string }
-  /** If no agent is free, the message goes out as soon as one is. Until then `unsend` takes it back. */
+  /** The message goes out once the task is started, by the user or in auto mode. Until then `unsend` takes it back. */
   | { do: 'reply'; key: string; message: string }
   | { do: 'unsend'; key: string }
   | { do: 'answer'; key: string; answers: Record<string, string> };

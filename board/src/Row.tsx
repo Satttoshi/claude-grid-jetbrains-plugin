@@ -15,10 +15,10 @@ const MEANS: Record<Shown, string> = {
   ask: 'The agent waits for your answer.',
   check: 'The agent says it is done. Try it, then accept it or send it back.',
   stuck: 'The agent cannot go on without your help.',
-  sent: 'Your message goes out as soon as an agent is free, before anything new.',
+  sent: 'It waits with your message until you start it.',
   leaving: 'It is done.',
 };
-const STEPS: Partial<Record<Shown, string>> = { idea: 'Approve', ready: 'Start', check: 'Accept', ask: 'Answer', stuck: 'Answer', sent: 'Take back' };
+const STEPS: Partial<Record<Shown, string>> = { idea: 'Approve', ready: 'Start', check: 'Accept', ask: 'Answer', stuck: 'Answer', sent: 'Start' };
 
 /** For a message to the agent. */
 export const HINTS = { check: 'What is wrong or missing?', stuck: 'Your answer, or what to try next' };
@@ -39,6 +39,7 @@ export function Row({ task, state, open, trouble, point }: {
       <div className="head">
         <Glyph state={state} name={NAMES[state]} means={
           state === 'ready' && auto ? task.held ?? 'It starts by itself as soon as an agent is free.'
+            : state === 'sent' && auto ? 'It goes on by itself as soon as an agent is free, before anything new.'
             : inPane ? `The agent ${task.permission ? 'asks to be allowed something' : 'has a question'}. You ${task.permission ? 'decide that' : 'answer it'} in its pane.` : MEANS[state]
         } />
         <button type="button" className="title" aria-expanded={open} onClick={() => toggle(task.key)}>
@@ -50,7 +51,7 @@ export function Row({ task, state, open, trouble, point }: {
           <Button main={open && state === 'check'} aria-label={`${name}: ${title}`} onClick={(event) => { if (event.detail < 2) step(task, state); }}>{name}</Button>
         )}
       </div>
-      {trouble ? <p className="trouble" role="alert">{trouble}</p> : isHeld(task, state) && <p className="trouble">Not sent yet: {task.sent?.held}</p>}
+      {trouble && <p className="trouble" role="alert">{trouble}</p>}
       <div className="body" inert={!open}>
         <div className="inner"><Body task={task} state={state} /></div>
       </div>
@@ -58,11 +59,8 @@ export function Row({ task, state, open, trouble, point }: {
   );
 }
 
-/** What was sent back did not go out, and waits for the user. */
-const isHeld = ({ sent }: Task, state: Shown) => sent?.held !== undefined && (state === 'check' || state === 'stuck');
-
 function Body({ task, state }: { task: Task; state: Shown }) {
-  const { act, auto, buttons, places, present, presenting, setMode, tell, ...board } = useBoard();
+  const { act, auto, buttons, places, present, presenting, setMode, takeBack, tell, ...board } = useBoard();
   const { key } = task;
   // On top of the slides is the same field, and a text can only be written in one place.
   const mode = presenting ? null : board.mode;
@@ -92,9 +90,9 @@ function Body({ task, state }: { task: Task; state: Shown }) {
           </Buttons>
         </>
       )}
-      {(state === 'working' || state === 'ask') && task.sent && !task.sent.held && (
+      {(state === 'working' || state === 'ask') && task.sent && (
         <>
-          <p className="quiet">Your message goes out after that:</p>
+          <p className="quiet">{auto ? 'Your message goes out after that:' : 'After that, your message waits until you start it:'}</p>
           <p className="message"><Rich text={task.sent.message} /></p>
         </>
       )}
@@ -102,8 +100,11 @@ function Body({ task, state }: { task: Task; state: Shown }) {
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
           {task.sent && <p className="message"><Rich text={task.sent.message} /></p>}
-          <p className="quiet">Goes out as soon as an agent is free, before anything new.</p>
-          {show && <Buttons>{show}</Buttons>}
+          <p className="quiet">{auto ? 'Goes on by itself as soon as an agent is free, before anything new.' : 'Waits with your message until you start it.'}</p>
+          <Buttons>
+            <Button onClick={() => takeBack(task)}>Take back</Button>
+            {show}
+          </Buttons>
         </>
       )}
       {state === 'working' && (
@@ -127,7 +128,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
           <Tiles task={task} />
-          {mode === 'reply' || isHeld(task, state) ? <Reply task={task} hint={HINTS.check} />
+          {mode === 'reply' ? <Reply task={task} hint={HINTS.check} />
             : pressed ? <Reply key={pressed.id} task={task} button={pressed} hint="Anything to add? Enter sends it" />
               : mode?.startsWith('set:') ? <ButtonForm key={mode} id={mode.slice(4)} /> : (
                 <Buttons>
@@ -161,27 +162,9 @@ const promptOf = ({ prompt }: OwnButton, more: string) => [prompt, more.trim()].
 
 interface ReplyProps { task: Task; hint: string; button?: OwnButton; children?: ReactNode }
 
-/** A message to the agent that has worked on it, or the one that did not go out. */
-export const Reply = (props: ReplyProps) => (props.task.sent ? <Unsent {...props} /> : <Message {...props} />);
-
-function Unsent({ task, children }: ReplyProps) {
-  const { act, full, step } = useBoard();
-  const message = task.sent?.message ?? '';
-  return (
-    <>
-      <p className="message"><Rich text={message} /></p>
-      <Buttons>
-        <Button main onClick={() => act({ do: 'reply', key: task.key, message }, full ? 'sent' : 'working')}>Send now</Button>
-        <Button onClick={() => step(task, 'sent')}>Take back</Button>
-        {children}
-      </Buttons>
-    </>
-  );
-}
-
-/** A [button] of the user brings its prompt, so there is nothing to write. */
-function Message({ task, hint, button, children }: ReplyProps) {
-  const { act, full, mode, setMode, writeDraft } = useBoard();
+/** A message to the agent that has worked on it. A [button] of the user brings its prompt, so there is nothing to write. */
+export function Reply({ task, hint, button, children }: ReplyProps) {
+  const { act, mode, setMode, writeDraft } = useBoard();
   const name = `${button ? `own:${button.id}` : 'reply'} ${task.key}`;
   const [text, setText] = useDraft(name);
   const send = async () => {
@@ -189,7 +172,7 @@ function Message({ task, hint, button, children }: ReplyProps) {
     if (!message.trim()) return;
     const was = mode;
     setMode(null);
-    if (await act({ do: 'reply', key: task.key, message }, full ? 'sent' : 'working')) writeDraft(name, '');
+    if (await act({ do: 'reply', key: task.key, message }, 'sent')) writeDraft(name, '');
     else setMode(was);
   };
   return (

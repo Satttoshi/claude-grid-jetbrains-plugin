@@ -87,9 +87,9 @@ const rare = (): Omit<Task, 'seen'>[] => [
   { key: 't33', number: 33, place: 'Sensors', state: 'ask', pane: true, since: minutes(12), text: 'Count how often the wind turns',
     questions: [{ question: 'Is a gust of one second a turn?', options: [{ label: 'Yes' }, { label: 'No' }] }] },
   { key: 't42', number: 42, place: 'App', state: 'sent', pane: true, text: 'Show the moon as well', said: 'The moon is on the start page now, with its phase.',
-    sent: { message: 'Nice, but it is **too bright** at night.\nMake it half as bright, and /tidy when that is done.' } },
-  { key: 't43', number: 43, place: 'Sensors', state: 'check', pane: true, text: 'Name the sensors after their rooms', said: 'Every sensor has the name of its room now.',
-    sent: { message: 'The one in the attic is called "Room 7".', held: 'an error stopped the agent of task 32 (rate_limit).' } },
+    sent: { message: 'Nice, but it is **too bright** at night.\nMake it half as bright, and /tidy when that is done.', at: minutes(4) } },
+  { key: 't43', number: 43, place: 'Sensors', state: 'working', pane: true, since: minutes(2), text: 'Name the sensors after their rooms',
+    sent: { message: 'The one in the attic is called "Room 7".', at: minutes(5) } },
   { key: 't41', number: 41, place: 'Docs', state: 'idea', text: 'Draw the wiring of the rain gauge', hint: 'It is approved in the list, but not by you on this computer.' },
 ];
 
@@ -159,6 +159,8 @@ export function standIn(): Bridge {
       case 'remove': state.tasks = state.tasks.filter((one) => one !== task); return null;
       case 'start':
         if (busy() >= 3) return 'All 3 agents are busy. Start it when one of them is done.';
+        // Whoever was sent back has asked its question before.
+        if (task.sent) answered.add(task.key);
         start(task);
         return null;
       case 'accept': state.tasks = state.tasks.filter((one) => one !== task); state.done++; return null;
@@ -169,9 +171,9 @@ export function standIn(): Bridge {
         return null;
       case 'reply':
       case 'answer':
-        if (ask.do === 'reply' && (busy() >= 3 || state.tasks.some((one) => one.state === 'sent'))) {
+        if (ask.do === 'reply') {
           if (task.state === 'check' || task.state === 'stuck') before.set(task.key, task.state);
-          Object.assign(task, { state: 'sent', sent: { message: ask.message } });
+          Object.assign(task, { state: 'sent', sent: { message: ask.message, at: Date.now() } });
           return null;
         }
         answered.add(task.key);
@@ -189,12 +191,12 @@ export function standIn(): Bridge {
         Object.assign(task, { state: 'ask', answerable: true, questions: [{ question: 'Where should it show up first?', options: [{ label: 'On the phone' }, { label: 'On the website' }] }] });
         changed = true;
       } else if (step >= (scripts[task.key]?.steps ?? 4)) {
-        Object.assign(task, { state: 'check', said: scripts[task.key]?.said ?? 'It is built and tried out.\n\nTo see it: open the app.' });
+        Object.assign(task, { state: task.sent ? 'sent' : 'check', said: scripts[task.key]?.said ?? 'It is built and tried out.\n\nTo see it: open the app.' });
         changed = true;
       }
     }
-    const sent = state.tasks.find((task) => task.state === 'sent');
-    if (sent && busy() < 3) { answered.add(sent.key); start(sent); changed = true; }
+    const [sent] = state.tasks.filter((task) => task.state === 'sent').sort((one, other) => (one.sent?.at ?? 0) - (other.sent?.at ?? 0));
+    if (state.auto && sent && busy() < 3) { answered.add(sent.key); start(sent); changed = true; }
     const waiting = state.tasks.find((task) => task.state === 'ready' && !task.held);
     if (state.auto && waiting && busy() < 3) { start(waiting); changed = true; }
     if (changed) publish();

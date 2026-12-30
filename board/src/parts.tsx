@@ -13,8 +13,6 @@ export interface BoardTools {
   /** How many tasks a category has. */
   counts: Record<string, number>;
   auto: boolean;
-  /** No agent is free for a message, or others wait for one already. */
-  full: boolean;
   skills: Skill[];
   buttons: OwnButton[];
   setButtons(buttons: OwnButton[]): void;
@@ -25,6 +23,8 @@ export interface BoardTools {
   act(ask: TaskAsk, as?: Shown): Promise<boolean>;
   /** What Enter does with it. */
   step(task: Task, state: Shown): void;
+  /** Puts what was sent back into its field again. */
+  takeBack(task: Task): void;
   toggle(key: string): void;
   /** Shows the slides of a task, from this one on. */
   present(key: string, at: number): void;

@@ -10,12 +10,11 @@ import { Tips, tip } from './Tips';
 const GROUPS: { name: string; states: Shown[] }[] = [
   { name: 'Waits for you', states: ['ask', 'check', 'stuck', 'leaving'] },
   { name: 'Working', states: ['working'] },
-  { name: 'Sent back', states: ['sent'] },
-  { name: 'Approved', states: ['ready'] },
+  { name: 'Approved', states: ['sent', 'ready'] },
   { name: 'Ideas', states: ['idea'] },
 ];
 const ENTER: Partial<Record<Shown, string>> = {
-  idea: 'approves', ready: 'starts', working: 'goes to its pane', check: 'accepts', ask: 'answers', stuck: 'answers', sent: 'takes it back',
+  idea: 'approves', ready: 'starts', working: 'goes to its pane', check: 'accepts', ask: 'answers', stuck: 'answers', sent: 'starts',
 };
 /** A task that has just changed by itself is not what the finger was meant for. */
 const SETTLE_TIME = 600;
@@ -29,10 +28,13 @@ interface Entry { task: Task; state: Shown }
 /** Until the list was read. */
 const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0 }, auto: false, done: 0 };
 
+/** In auto mode, what was sent back goes on before anything new, the oldest first. The others stay as they are in the list. */
+const turn = ({ task, state }: Entry) => (state === 'sent' ? task.sent?.at ?? Number.MAX_SAFE_INTEGER : Number.MAX_VALUE);
+
 function arrange(tasks: Task[], patches: Record<string, Patch>) {
   const entries: Entry[] = tasks.map((task) => ({ task, state: patches[task.key]?.state ?? task.state }));
   return GROUPS.map(({ name, states }) => {
-    const here = entries.filter(({ state }) => states.includes(state));
+    const here = entries.filter(({ state }) => states.includes(state)).sort((one, other) => turn(one) - turn(other));
     for (const { task, state, at } of Object.values(patches)) {
       if (state === 'leaving' && name === GROUPS[0]?.name && !tasks.some(({ key }) => key === task.key)) here.splice(at, 0, { task, state });
     }
@@ -144,24 +146,11 @@ export function Board({ bridge }: { bridge: Bridge }) {
     };
     switch (shown) {
       case 'idea': choose(key); setNews('Approved'); void act({ do: 'approve', key }, 'ready'); break;
-      case 'ready': choose(key); setNews('Started'); void act({ do: 'start', key }, 'working'); break;
+      case 'ready':
+      case 'sent': choose(key); setNews('Started'); void act({ do: 'start', key }, 'working'); break;
       case 'working': bridge.tell({ do: 'show', key, focus: true }); break;
       case 'ask': if (!task.answerable) bridge.tell({ do: 'show', key, focus: true }); else inRow('[data-choice]'); break;
       case 'stuck': inRow('textarea'); break;
-      case 'sent': {
-        const name = `reply ${key}`;
-        const edits = (on: boolean) => setModes((all) => (on ? { ...all, [key]: 'reply' } : without(all, key)));
-        choose(key);
-        // Before the plugin answers: the field that shows the text then reads it only once.
-        drafts.writeDraft(name, task.sent?.message ?? '');
-        edits(true);
-        void act({ do: 'unsend', key }).then((ok) => {
-          if (ok) return;
-          drafts.writeDraft(name, '');
-          edits(false);
-        });
-        break;
-      }
       case 'check': {
         const all = now.current.rows;
         const at = all.findIndex((entry) => entry.task.key === key);
@@ -173,7 +162,20 @@ export function Board({ bridge }: { bridge: Bridge }) {
         void act({ do: 'accept', key }, 'leaving');
       }
     }
-  }, [act, bridge, choose, drafts]);
+  }, [act, bridge, choose]);
+
+  const takeBack = useCallback(({ key, sent }: Task) => {
+    const name = `reply ${key}`;
+    const edits = (on: boolean) => setModes((all) => (on ? { ...all, [key]: 'reply' } : without(all, key)));
+    // Before the plugin answers: the field that shows the text then reads it only once.
+    drafts.writeDraft(name, sent?.message ?? '');
+    edits(true);
+    void act({ do: 'unsend', key }).then((ok) => {
+      if (ok) return;
+      drafts.writeDraft(name, '');
+      edits(false);
+    });
+  }, [act, drafts]);
 
   const toggle = useCallback((key: string) => {
     const opens = open !== key;
@@ -203,10 +205,9 @@ export function Board({ bridge }: { bridge: Bridge }) {
   useEffect(() => { if (presented && !presenting) setPresented(null); }, [presented, presenting]);
   useEffect(() => bridge.tell({ do: 'present', on: presenting }), [bridge, presenting]);
 
-  const full = state.agents.active >= state.agents.limit || state.tasks.some((task) => task.state === 'sent');
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, full, skills, buttons, setButtons, mode, setMode, act, step, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, ...drafts }),
-    [state.places, state.tasks, state.auto, full, skills, buttons, setButtons, mode, setMode, act, step, toggle, present, presenting, bridge, drafts],
+    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, ...drafts }),
+    [state.places, state.tasks, state.auto, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, bridge, drafts],
   );
 
   const keys = (event: KeyboardEvent<HTMLElement>) => {

@@ -68,7 +68,7 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private class Known(val settings: BoardSettings, val list: TaskList, val done: Int, val problem: String?)
 
-    /** How a task is shown, by the names of the page. SENT: the user has sent it back, and that waits for a free agent. */
+    /** How a task is shown, by the names of the page. SENT: the user has sent it back, and like READY it waits to be started. */
     internal enum class Shown { IDEA, READY, WORKING, ASK, CHECK, STUCK, SENT }
 
     /** Tasks an agent has begun with. */
@@ -99,7 +99,7 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private val refreshing = AtomicBoolean()
 
-    /** Reads the list again, notes what the agents have done since, and gives free agents what was sent back or, in auto mode, what is next. */
+    /** Reads the list again, notes what the agents have done since, and in auto mode gives free agents what is next. */
     fun refresh() {
         // One that waits already will see everything there is.
         if (refreshing.compareAndSet(false, true)) inTurn {
@@ -247,7 +247,7 @@ class BoardTasks(private val project: Project) : Disposable {
     private fun isHeldUp(session: ClaudeSession) =
         session.status == SessionStatus.STARTING && session.awaitingPrompt && settlesAt(session) == null
 
-    private fun shown(task: ListedTask): Shown? = reached(task).let { if (isReported(it) && isWaiting(task)) Shown.SENT else it }
+    private fun shown(task: ListedTask): Shown? = reached(task).let { if (isReported(it) && remembered(task)?.message != null) Shown.SENT else it }
 
     private fun isReported(shown: Shown?) = shown == Shown.CHECK || shown == Shown.STUCK
 
@@ -307,9 +307,7 @@ class BoardTasks(private val project: Project) : Disposable {
                 val stopped = state == TaskState.STUCK && task.state == TaskState.WORKING && agent.report == null
                 // Usually a limit or the connection, so the next one would not get any further.
                 if (stopped && agent.session?.status == SessionStatus.ERROR) {
-                    val why = "an error stopped the agent of task ${task.number} (${agent.session.statusDetail})."
-                    stopAuto(why)
-                    hold(why)
+                    stopAuto("an error stopped the agent of task ${task.number} (${agent.session.statusDetail}).")
                 }
                 val note = when {
                     report != null -> "${report.outcome.name.lowercase()}: ${BoardPrompts.short(report.summary)}"
@@ -348,27 +346,27 @@ class BoardTasks(private val project: Project) : Disposable {
         }, at - System.currentTimeMillis() + 50, TimeUnit.MILLISECONDS)
     }
 
-    // --- What was sent back while no agent was free ---
+    // --- Auto mode ---
 
-    /** Whether something the user has sent back goes out by itself, as soon as an agent is free. */
-    private fun isWaiting(task: ListedTask) = remembered(task)?.let { it.message != null && it.messageHeld == null } == true
+    /** Why auto mode was switched off without the user, until they switch it again. On the EDT. */
+    private var whyAutoOff: String? = null
 
     /** How many agents could begin now. Somebody who has interrupted one is about to say something, and it goes on. On the EDT. */
     private fun free(): Int = manager.freeWorkers - manager.sessions.count { it.owner == BOARD_OWNER && it.status == SessionStatus.IDLE && settlesAt(it) != null }
 
-    /** Whether agents may begin with something that nobody asks for right now. On the EDT. */
+    /** Whether agents may begin with something by themselves. On the EDT. */
     private fun mayBegin(): Boolean =
         // Without the panes nobody knows yet which agents are at work.
-        board.enabled && manager.isRestored && !manager.projectClosing && free() > 0
+        board.enabled && board.auto && manager.isRestored && !manager.projectClosing && free() > 0
 
-    /** The task whose message goes out next, or null if there is none or no agent is free. On the EDT. */
+    /** The task whose message auto mode sends next, or null if there is none or no agent is free. On the EDT. */
     private fun nextToSend(list: TaskList): ListedTask? {
         if (!mayBegin()) return null
         // One that is just coming back to its conversation cannot take a message yet.
         return list.tasks.filter { shown(it) == Shown.SENT && sessionOf(it)?.status?.active != true }.minByOrNull { remembered(it)?.messageAt ?: 0 }
     }
 
-    /** Sends what waits for a free agent, with or without auto mode. On the thread of the board. */
+    /** Goes on with the tasks that were sent back while auto mode is on and an agent is free. On the thread of the board. */
     private fun sendWaiting() {
         while (true) {
             val list = known?.takeIf { it.problem == null }?.list ?: return
@@ -379,7 +377,7 @@ class BoardTasks(private val project: Project) : Disposable {
                 change { now ->
                     val (task, message) = onEdt { nextToSend(now)?.let { it to remembered(it)?.message.orEmpty() } } ?: return@change now
                     wanted = task
-                    val sent = task.copy(state = TaskState.WORKING, notes = task.notes + sentBack(BoardPrompts.short(message)))
+                    val sent = sending(task, message)
                     taken = sent to message
                     now.replace(task, sent)
                 }
@@ -390,29 +388,22 @@ class BoardTasks(private val project: Project) : Disposable {
             } catch (e: Exception) {
                 if (worker.isShutdown) return
                 if (e !is BoardProblem) LOG.warn("The board could not send a message", e)
-                onEdt { remember(wanted) { messageHeld = e.message ?: e.javaClass.simpleName } }
+                onEdt { stopAuto("task ${wanted.number} could not go on. ${e.message ?: e.javaClass.simpleName}") }
             }
             onEdt { publish() }
         }
     }
 
-    /** Lets everything that waits for a free agent wait for the user instead, or go out by itself again if there is no reason. On the EDT. */
-    private fun hold(why: String?) {
-        memory.boardTasks = memory.boardTasks.mapTo(mutableListOf()) { task -> if (task.message == null) task else task.copy().apply { messageHeld = why } }
-        ClaudeGridState.saveSoon(project)
-    }
-
     private fun sentBack(message: String) = "${today()}, sent back: ${BoardPrompts.line(message)}"
 
-    // --- Auto mode ---
-
-    /** Why auto mode was switched off without the user, until they switch it again. On the EDT. */
-    private var whyAutoOff: String? = null
+    /** What the list says about [task] once an agent gets [message]. */
+    private fun sending(task: ListedTask, message: String) =
+        task.copy(state = TaskState.WORKING, notes = task.notes + sentBack(BoardPrompts.short(message)))
 
     /** The task auto mode starts next, or null if there is none or no agent is free. On the EDT. */
     private fun next(list: TaskList): ListedTask? {
         // What was sent back comes before anything new.
-        if (!board.auto || !mayBegin() || nextToSend(list) != null) return null
+        if (!mayBegin() || nextToSend(list) != null) return null
         return list.tasks.find(::startsByItself)
     }
 
@@ -531,7 +522,7 @@ class BoardTasks(private val project: Project) : Disposable {
         onEdt {
             publish()
             done(refusal)
-            if (board.auto || memory.boardTasks.any { it.message != null }) refresh()
+            if (board.auto) refresh()
         }
     }
 
@@ -573,8 +564,6 @@ class BoardTasks(private val project: Project) : Disposable {
             "auto" -> onEdt {
                 board.auto = ask["on"]?.asBoolean == true
                 whyAutoOff = null
-                // Whoever switches it on wants everything to go on.
-                if (board.auto) hold(null)
             }
             "addPlace" -> change { it.addPlace(word("name")) }
             "removePlace" -> change { list ->
@@ -628,6 +617,7 @@ class BoardTasks(private val project: Project) : Disposable {
         }
     }
 
+    /** Gives an approved task to a new agent, or one that was sent back to the agent that knows it. */
     private fun start(ask: JsonObject) {
         onEdt {
             val limit = manager.maxParallel
@@ -635,10 +625,13 @@ class BoardTasks(private val project: Project) : Disposable {
                 throw BoardProblem(if (limit == 1) "The agent is busy. Start it when it is done." else "All $limit agents are busy. Start it when one of them is done.")
             }
         }
-        val task = changeTask(ask, setOf(Shown.READY), "Only an approved task can be started.") { list, task ->
-            list.replace(task, task.copy(state = TaskState.WORKING))
+        var sent: Pair<ListedTask, String>? = null
+        val task = changeTask(ask, setOf(Shown.READY, Shown.SENT), "Only an approved task can be started.") { list, task ->
+            sent = onEdt { if (shown(task) == Shown.SENT) remembered(task)?.message else null }?.let { sending(task, it) to it }
+            list.replace(task, sent?.first ?: task.copy(state = TaskState.WORKING))
         }
-        startAgent(task, task)
+        val (now, message) = sent ?: return startAgent(task, task)
+        deliver(task, now, message)
     }
 
     /** Lets a new agent work on [task], which is noted as such already. If that fails, the list says again what it said [before]. */
@@ -702,25 +695,21 @@ class BoardTasks(private val project: Project) : Disposable {
         if (evenIfBusy || !session.status.active) manager.close(session, focusNext = false, notify = false)
     }
 
+    /** Sends a task back to the approved ones. No agent hears of it before the user starts it, or auto mode does. */
     private fun reply(ask: JsonObject, wanted: String) {
         val message = limited(wanted).trim()
         if (message.isEmpty()) throw BoardProblem("Write what is missing first.")
-        // What was sent back before goes first.
-        val waits = onEdt { manager.freeWorkers == 0 || known?.list?.tasks.orEmpty().any { shown(it) == Shown.SENT } }
         lateinit var sent: ListedTask
-        val before = changeTask(ask, setOf(Shown.CHECK, Shown.STUCK), "Its agent is busy at the moment. Send it when that is done.") { list, task ->
+        changeTask(ask, setOf(Shown.CHECK, Shown.STUCK), "Its agent is busy at the moment. Send it back when that is done.") { list, task ->
             // Only what is in the list has a number, and only with that it can be followed.
-            val numbered = task.copy(number = task.number ?: nextNumber(list))
-            sent = if (waits) numbered else numbered.copy(state = TaskState.WORKING, notes = task.notes + sentBack(BoardPrompts.short(message)))
+            sent = task.copy(number = task.number ?: nextNumber(list))
             list.replace(task, sent)
         }
-        if (!waits) return deliver(before, sent, message)
         onEdt {
             val last = memory.boardTasks.maxOfOrNull { it.messageAt } ?: 0
             remember(sent) {
                 this.message = message
                 messageAt = maxOf(System.currentTimeMillis(), last + 1)
-                messageHeld = null
             }
         }
     }
@@ -768,12 +757,12 @@ class BoardTasks(private val project: Project) : Disposable {
     /** The name in the list of the task the page calls [name]. Only that one is still known after a restart. */
     fun keyOf(name: String): String = names.key(name)
 
-    /** A task that waits for the user. [unsent]: what they have sent back did not go out. */
-    internal class Waiting(val name: String, val title: String, val state: Shown, val unsent: Boolean)
+    /** A task that waits for the user. */
+    internal class Waiting(val name: String, val title: String, val state: Shown)
 
     internal fun waiting(): List<Waiting> = known?.list?.tasks.orEmpty().mapNotNull { task ->
         val shown = shown(task)?.takeIf { it == Shown.ASK || it == Shown.CHECK || it == Shown.STUCK } ?: return@mapNotNull null
-        Waiting(names.name(task.key), task.title, shown, remembered(task)?.message != null && isReported(shown))
+        Waiting(names.name(task.key), task.title, shown)
     }
 
     /** What the page shows (`BoardState` in bridge.ts), or null if nothing was read yet. */
@@ -815,7 +804,7 @@ class BoardTasks(private val project: Project) : Disposable {
             val message = remembered.message ?: return@let
             add("sent", JsonObject().apply {
                 addProperty("message", message)
-                remembered.messageHeld?.let { addProperty("held", it) }
+                addProperty("at", remembered.messageAt)
             })
         }
         when (shown) {

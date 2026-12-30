@@ -210,16 +210,16 @@ class BoardTasksTest : GridApiTestCase() {
         assertSize(1, manager.sessions)
         report(first)
         val second = start("Paint")
-        memory.board = true
-        does("reply", "Water", ""","message":"More"""")
-        assertEquals("its agent is free, but no other may work beside", "sent" to 1, state("Water") to manager.activeWorkers.size)
+        sendBack("Water", "More")
+        assertEquals("its agent is free, but no other may work beside", "The agent is busy. Start it when it is done.", ask("start", shown("Water")))
+        assertEquals("sent" to 1, state("Water") to manager.activeWorkers.size)
         manager.maxParallel = 2
-        settle()
+        does("start", "Water")
         assertEquals("the user allows more", "working" to 2, state("Water") to manager.activeWorkers.size)
         assertTrue(second in manager.activeWorkers)
     }
 
-    // --- Sent back while no agent is free ---
+    // --- Sent back ---
 
     /** The first task is done, and the only agent there may be works on another one, which is returned. */
     private fun busy(): ClaudeSession {
@@ -231,27 +231,55 @@ class BoardTasksTest : GridApiTestCase() {
     }
 
     private fun sendBack(title: String, message: String) = does("reply", title, ""","message":"$message"""")
+    private fun goesOn(title: String, message: String) { sendBack(title, message); does("start", title) }
     private fun sent(title: String) = shown(title).getAsJsonObject("sent")
     private fun prompts() = terminals.flatMap { it.prompts }.map { it.substringBefore("\n") }
 
-    fun `test what is sent back waits for a free agent`() {
+    fun `test what is sent back waits until the user starts it`() {
         val other = busy()
+        manager.maxParallel = 3
+        settle()
         val before = Files.readString(list)
         sendBack("Water", "The red ones, too")
-        assertEquals("sent", state("Water"))
+        assertEquals("although an agent is free", "sent", state("Water"))
         assertEquals("The red ones, too", sent("Water").string("message"))
         assertEquals("the report is still there to read", "It is done.", shown("Water").string("said"))
         assertEquals("nothing has happened yet", before, Files.readString(list))
         assertEmpty(prompts())
         assertEmpty("and nothing waits for the user", tasks.waiting())
         assertNotNull(ask("accept", shown("Water")))
-
         report(other)
-        assertEquals(listOf("working", "check"), listOf("Water", "Paint").map(::state))
+        assertEquals(listOf("sent", "check"), listOf("Water", "Paint").map(::state))
+        assertEmpty(prompts())
+
+        does("start", "Water")
+        assertEquals("working", state("Water"))
         assertEquals(listOf("The red ones, too"), prompts())
         assertNull(sent("Water"))
         assertTrue("sent back: The red ones, too" in Files.readString(list))
-        assertFalse("off, and not needed for that", memory.boardAuto)
+    }
+
+    fun `test auto mode goes on with what is sent back as soon as an agent is free`() {
+        val other = busy()
+        auto(true)
+        sendBack("Water", "The red ones, too")
+        assertEquals("sent", state("Water"))
+        report(other)
+        assertEquals(listOf("working", "check"), listOf("Water", "Paint").map(::state))
+        sendBack("Paint", "Blue")
+        assertEquals("sent", state("Paint"))
+        manager.maxParallel = 2
+        settle()
+        assertEquals(listOf("The red ones, too", "Blue"), prompts())
+    }
+
+    fun `test switching auto mode on goes on with what was sent back`() {
+        report(start("Water"))
+        sendBack("Water", "The red ones, too")
+        assertEquals("sent", state("Water"))
+        auto(true)
+        assertEquals("working", state("Water"))
+        assertEquals(listOf("The red ones, too"), prompts())
     }
 
     fun `test what is sent back goes in its order, and before new tasks`() {
@@ -293,12 +321,14 @@ class BoardTasksTest : GridApiTestCase() {
         sendBack("Water", "The red ones, too")
         assertFalse(agent.id in manager.sessions.map { it.id })
         report(other)
+        does("start", "Water")
         assertEquals(agent.id, agent("Water").id)
         assertTrue("The red ones, too" in promptOf(agent))
     }
 
     fun `test what is sent back waits until the user is done in the pane`() {
         val other = busy()
+        auto(true)
         sendBack("Water", "The red ones, too")
         val agent = agent("Water")
         hook(agent, "UserPromptSubmit")
@@ -309,22 +339,24 @@ class BoardTasksTest : GridApiTestCase() {
         assertEquals(listOf("The red ones, too"), prompts())
     }
 
-    fun `test an error holds what is sent back, so that it does not run into it`() {
+    fun `test an error switches auto mode off, so that what is sent back does not run into it`() {
         val other = busy()
+        auto(true)
         sendBack("Water", "The red ones, too")
         hook(other, "StopFailure", ""","error":"rate_limit"""")
         settle()
-        assertEquals(listOf("check", "stuck"), listOf("Water", "Paint").map(::state))
-        assertEquals("an error stopped the agent of task 2 (rate_limit).", sent("Water").string("held"))
-        assertEquals(listOf("Water the roses" to true, "Paint" to false), tasks.waiting().map { it.title to it.unsent })
+        assertEquals(listOf("sent", "stuck"), listOf("Water", "Paint").map(::state))
+        assertEquals("Auto mode is off: an error stopped the agent of task 2 (rate_limit).", autoOff)
+        assertEquals(listOf("Paint"), tasks.waiting().map { it.title })
         assertEmpty(prompts())
         auto(true)
         assertEquals("the user knows better", "working", state("Water"))
         assertEquals(listOf("The red ones, too"), prompts())
     }
 
-    fun `test a message that cannot be sent waits for the user`() {
+    fun `test a message that cannot be sent is kept`() {
         val other = busy()
+        auto(true)
         manager.close(agent("Water"))
         manager.clearClosed()
         settle()
@@ -333,13 +365,17 @@ class BoardTasksTest : GridApiTestCase() {
         val works = manager.terminalFactory
         manager.terminalFactory = { _, _, _, _ -> error("no terminal") }
         report(other)
-        assertEquals("no terminal", sent("Water").string("held"))
+        assertEquals("Auto mode is off: task 1 could not go on. no terminal", autoOff)
+        assertEquals("sent" to "The red ones, too", state("Water") to sent("Water").string("message"))
         assertEquals("as it was before", before, line("Water"))
+        assertEquals("That did not work: no terminal", ask("start", shown("Water")))
+        assertEquals("sent" to "The red ones, too", state("Water") to sent("Water").string("message"))
+        assertEquals(before, line("Water"))
         manager.terminalFactory = works
         manager.sessions.filter { it.isDormant }.forEach { ConversationTracker.forget(it.id); manager.close(it) }
         settle()
-        assertEquals("not by itself", "stuck", state("Water"))
-        sendBack("Water", sent("Water").string("message")!!)
+        assertEquals("not by itself", "sent", state("Water"))
+        assertTrue("sent back: The red ones, too" in promptOf(start("Water")))
         assertEquals("working", state("Water"))
         assertNull(sent("Water"))
     }
@@ -608,7 +644,7 @@ class BoardTasksTest : GridApiTestCase() {
         val agent = start("Water")
         report(agent)
         assertEquals("Write what is missing first.", ask("reply", shown("Water"), ""","message":"  """"))
-        does("reply", "Water", ""","message":"The red ones, too"""")
+        goesOn("Water", "The red ones, too")
         assertEquals("working", state("Water"))
         assertTrue(terminals.last().prompts.single().startsWith("The red ones, too\n\n"))
         assertTrue("sent back: The red ones, too" in Files.readString(list))
@@ -616,7 +652,7 @@ class BoardTasksTest : GridApiTestCase() {
 
         report(agent, "blocked", "The can is empty.")
         assertEquals("stuck" to "The can is empty.", state("Water") to shown("Water").string("said"))
-        does("reply", "Water", ""","message":"/submit"""")
+        goesOn("Water", "/submit")
         assertEquals("a command goes as it is", "/submit", terminals.last().prompts.last())
     }
 
@@ -626,7 +662,7 @@ class BoardTasksTest : GridApiTestCase() {
         manager.close(agent)
         settle()
         assertEquals("it stays finished", "check", state("Water"))
-        does("reply", "Water", ""","message":"The red ones, too"""")
+        goesOn("Water", "The red ones, too")
         assertEquals(agent.id, manager.sessions.single().id)
         assertTrue(terminals.last().commands.single().contains("--resume"))
         assertTrue(promptOf(agent).contains("is open again"))
@@ -638,7 +674,7 @@ class BoardTasksTest : GridApiTestCase() {
         report(agent)
         hook(agent, "SessionEnd")
         manager.claudeRunning = { false }
-        does("reply", "Water", ""","message":"More"""")
+        goesOn("Water", "More")
         assertEquals(agent.id, manager.sessions.single().id)
         assertNotSame(agent, manager.sessions.single())
     }
@@ -649,7 +685,7 @@ class BoardTasksTest : GridApiTestCase() {
         manager.close(agent)
         manager.clearClosed()
         settle()
-        does("reply", "Water", ""","message":"The red ones, too"""")
+        goesOn("Water", "The red ones, too")
         val next = manager.sessions.single()
         assertFalse(agent.id == next.id)
         val prompt = promptOf(next)
@@ -773,7 +809,7 @@ class BoardTasksTest : GridApiTestCase() {
         assertTrue(prompt.endsWith("it counts:\n\nShow me the roses from the gate."))
         assertTrue("`slides` of report_result" in prompt)
         report(agent)
-        does("reply", "Water", ""","message":"The tulips, too" """)
+        goesOn("Water", "The tulips, too")
         val sent = terminals.last().prompts.last()
         assertTrue(sent, sent.startsWith("The tulips, too") && ".claude-grid/report.md" in sent)
     }
