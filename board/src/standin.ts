@@ -19,11 +19,15 @@ const LIGHT: Look = {
 const minutes = (count: number) => Date.now() - count * 60_000;
 
 const SKILLS: Skill[] = [
+  { name: 'app:screenshots', means: 'Takes pictures of every page of the app in both themes, so that they can be compared with those of the last version.', personal: false },
+  { name: 'release-notes', means: 'Writes down what has changed since the last version.', hint: '[version]', personal: false },
   { name: 'submit', means: 'Runs the tests, opens a pull request and works through its review.', hint: '[what to look at]', personal: false },
   { name: 'submit-draft', means: 'The same, but the pull request stays a draft.', personal: false },
-  { name: 'release-notes', means: 'Writes down what has changed since the last version.', hint: '[version]', personal: false },
-  { name: 'app:screenshots', means: 'Takes pictures of every page of the app in both themes, so that they can be compared with those of the last version.', personal: false },
   { name: 'tidy', means: 'Looks through the last change for what can be left out.', personal: true },
+  // Those of plugins come last.
+  { name: 'map-kit:new-layer', means: 'Adds a layer to the map, with its legend and a test.', hint: '[what it shows]', personal: false },
+  { name: 'map-kit:setup', means: 'Checks the keys and tools the maps need, and says what is missing.', personal: false },
+  { name: 'review-tools:security-review', means: 'Looks for ways to misuse the last change.', personal: true },
 ];
 
 /** A picture of the invented app. */

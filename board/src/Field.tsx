@@ -6,7 +6,10 @@ import { useBoard } from './parts';
 export const COMMAND = /((?<!\S)\/[\w:./-]*\w)/;
 const TYPED = /(?<!\S)\/[\w:./-]*$/;
 
-/** The best ones first: those that start like that, then those with a part that does, then those that have it anywhere. */
+/**
+ * The best ones first: those that start like that, then those with a part that does, then those that have it anywhere. Those
+ * that are equally good stay in the order in which they came, with the skills of Claude Code's plugins last.
+ */
 function search(skills: Skill[], word: string) {
   const wanted = word.slice(1).toLowerCase();
   const rank = ({ name, means }: Skill) => {
@@ -16,14 +19,14 @@ function search(skills: Skill[], word: string) {
     return wanted.length > 2 && means.toLowerCase().includes(wanted) ? 3 : 4;
   };
   const found = skills.map((skill) => ({ skill, rank: rank(skill) })).filter((one) => one.rank < 4)
-    .sort((a, b) => a.rank - b.rank || a.skill.name.localeCompare(b.skill.name)).map((one) => one.skill);
+    .sort((a, b) => a.rank - b.rank).map((one) => one.skill);
   // Nothing is left to choose once it is written.
   return found.length === 1 && found[0]?.name.toLowerCase() === wanted ? [] : found;
 }
 
 /**
- * Grows with its text. Enter sends, Shift+Enter starts a new line. `/` suggests the skills of the project, and those that
- * exist are marked.
+ * Grows with its text. Enter sends, Shift+Enter starts a new line. `/` suggests the skills a session has, and those that exist
+ * are marked.
  */
 export function Field({ send, onKeyDown, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string; send: (more: boolean) => void }) {
   const { skills, tell } = useBoard();

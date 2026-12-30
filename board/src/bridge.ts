@@ -133,13 +133,13 @@ export interface OwnButton {
   prompt: string;
 }
 
-/** What can be typed as `/name` in a session: a skill or a command, of the project or of the user. */
+/** What can be typed as `/name` in a session: a skill or a command, of the project, of the user or of a plugin (`/plugin:name`). */
 export interface Skill {
   name: string;
   means: string;
   /** What may follow the name, such as `[issue]`. */
   hint?: string;
-  /** From the home directory, so it is there in every project. */
+  /** From the home directory, or of a plugin the user has switched on for all projects, so it is there in every one. */
   personal: boolean;
 }
 
