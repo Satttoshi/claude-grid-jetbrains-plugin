@@ -79,6 +79,18 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.4.0</h3>
+            <ul>
+              <li>New: a question no longer holds up all other tasks in auto mode. If you do not answer within two minutes, the
+                  agent takes the choice it recommends if that is easy to undo, or its task is set aside and the next one
+                  begins. You can still answer on the board, and your answer goes out before anything new starts.</li>
+              <li>What Claude wants to be allowed is turned down after the same time, so that a prompt in a pane does not stop
+                  auto mode either. While you are typing an answer, or if you have chosen to decide in the pane, nothing is
+                  set aside.</li>
+              <li>An agent that stops names the files it has changed but not committed, and new agents are told to leave them
+                  alone.</li>
+              <li>Fixed: a question that went back to its pane could lose its text on the board.</li>
+            </ul>
             <h3>1.3.0</h3>
             <ul>
               <li>New: you decide in which order approved tasks start. Drag them on the task board, or move them with
