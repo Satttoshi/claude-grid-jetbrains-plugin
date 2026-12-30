@@ -144,7 +144,7 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         if (focus) {
             peeked = null
             // Whoever goes there wants to see the question.
-            manager.giveQuestionBack(session)
+            manager.answerInPane(session)
             return manager.restore(session)
         }
         if (!gridVisible) return

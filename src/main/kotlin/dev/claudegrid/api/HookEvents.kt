@@ -9,14 +9,18 @@ import java.util.concurrent.CompletableFuture
 /** Turns the events Claude's hooks report into the session's status. */
 internal class HookEvents(private val manager: ClaudeSessionManager) {
     /**
-     * Handles the hook input [event] of pane [paneId]; returns the hook's answer to Claude, if any. Only a question may take
-     * its time to be answered.
+     * Handles the hook input [event] of pane [paneId]; returns the hook's answer to Claude, if any. Only what the user is asked
+     * may take its time to be answered.
      */
     fun handle(paneId: String, event: JsonObject): CompletableFuture<JsonObject?> {
         val session = manager.sessions.find { it.id == paneId } ?: return CompletableFuture.completedFuture(null)
         val question = event.get("tool_input") as? JsonObject
         if (event.string("hook_event_name") == "PreToolUse" && event.string("tool_name") != "ExitPlanMode" && question != null) {
             return manager.takeQuestion(session, question)
+        }
+        if (event.string("hook_event_name") == "PermissionRequest") {
+            handle(session, event)
+            return manager.takeRequest(session, event.string("tool_name"), question)
         }
         return CompletableFuture.completedFuture(handle(session, event))
     }
@@ -30,18 +34,25 @@ internal class HookEvents(private val manager: ClaudeSessionManager) {
             }
             "UserPromptSubmit" -> {
                 session.awaitingPrompt = false
+                manager.forgetSetAside(session)
                 working(session)
             }
             // A question and a plan ask the user something without a permission request being involved.
             "PreToolUse" -> if (event.string("tool_name") == "ExitPlanMode") needsInput(session, "plan approval", "It has a plan and wants to begin with it.")
                 else needsInput(session, "question", null)
-            "PermissionRequest" -> needsInput(session, "permission for ${event.string("tool_name") ?: "a tool"}", wish(event))
+            // A question or a plan has said before what it is about.
+            "PermissionRequest" -> if (event.string("tool_name") !in ASKING || session.status != SessionStatus.NEEDS_INPUT) {
+                needsInput(session, "permission for ${event.string("tool_name") ?: "a tool"}", wish(event))
+            }
             // Comes seconds after a permission request, which said more precisely what it is about.
             "Notification" -> if (session.status != SessionStatus.NEEDS_INPUT) {
                 (event.string("message") ?: "waiting for input").let { needsInput(session, it, it) }
             }
             // The tool ran, so whatever it was waiting for has been answered.
-            "PostToolUse" -> if (session.status == SessionStatus.NEEDS_INPUT) working(session)
+            "PostToolUse" -> {
+                manager.requestGranted(session, event.string("tool_name"), event.get("tool_input") as? JsonObject)
+                if (session.status == SessionStatus.NEEDS_INPUT) working(session)
+            }
             "Stop" -> return stopped(session, event)
             "StopFailure" -> {
                 session.lastMessage = event.string("last_assistant_message") ?: session.lastMessage
@@ -105,13 +116,16 @@ internal class HookEvents(private val manager: ClaudeSessionManager) {
     companion object {
         private const val MAX_WISH = 300
 
+        /** Tools that ask the user something. For Claude that is a permission as well. */
+        private val ASKING = setOf("AskUserQuestion", "ExitPlanMode")
+
         /** The events to forward. */
         val EVENTS = listOf(
             Event("SessionStart"),
             Event("UserPromptSubmit"),
             Event("PreToolUse", "AskUserQuestion", waits = true),
             Event("PreToolUse", "ExitPlanMode"),
-            Event("PermissionRequest"),
+            Event("PermissionRequest", waits = true),
             Event("PostToolUse"),
             Event("Notification", "permission_prompt|elicitation_dialog"),
             Event("Stop"),

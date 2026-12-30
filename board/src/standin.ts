@@ -86,6 +86,11 @@ const tasks = (): Omit<Task, 'seen'>[] => [
 
 /** What is seldom there. */
 const rare = (): Omit<Task, 'seen'>[] => [
+  { key: 't47', number: 47, place: 'Website', state: 'stuck', answerable: true, pane: true, text: 'Show the weather of last year',
+    said: 'I need to know where the old numbers come from. Until then the page only has an empty chart.\n\nNot committed: `site/history.html` and `site/chart.js`.',
+    questions: [{ question: 'Which numbers should it show?', options: [
+      { label: 'Our own sensors (Recommended)', description: 'They go back to March' },
+      { label: 'The weather service', description: 'Ten years, but only for the next town' }] }] },
   { key: 't32', number: 32, place: 'Website', state: 'ask', pane: true, since: minutes(1), text: 'Put the forecast on the website', permission: 'It wants to run `npm publish --dry-run`' },
   { key: 't33', number: 33, place: 'Sensors', state: 'ask', pane: true, since: minutes(12), text: 'Count how often the wind turns',
     questions: [{ question: 'Is a gust of one second a turn?', options: [{ label: 'Yes' }, { label: 'No' }] }] },
@@ -161,7 +166,8 @@ export function standIn(): Bridge {
   const busy = () => state.tasks.filter((task) => task.state === 'working' || task.state === 'ask').length;
   const picture = (): BoardState => {
     sort();
-    return structuredClone({ ...state, agents: { active: busy(), limit: 3 } });
+    const tasks = state.tasks.map((task) => (state.auto && task.state === 'ask' ? { ...task, aside: true } : task));
+    return structuredClone({ ...state, tasks, agents: { active: busy(), limit: 3 } });
   };
   const publish = () => ears.forEach((hear) => hear({ is: 'state', state: picture() }));
   const start = (task: Task) => {
@@ -245,6 +251,11 @@ export function standIn(): Bridge {
           return null;
         }
         answered.add(task.key);
+        if (task.state === 'stuck') {
+          before.set(task.key, 'stuck');
+          Object.assign(task, { state: 'sent', sent: { message: Object.entries(ask.answers).flat().join('\n'), at: Date.now() } });
+          return null;
+        }
         start(task);
     }
     return null;
@@ -252,6 +263,14 @@ export function standIn(): Bridge {
 
   const tick = () => {
     let changed = false;
+    // The user is away sooner here than in the plugin.
+    for (const task of state.tasks.filter((one) => state.auto && one.state === 'ask')) {
+      const step = (steps.get(task.key) ?? 0) + 1;
+      steps.set(task.key, step);
+      if (step < 8) continue;
+      Object.assign(task, { state: 'stuck', answerable: true, said: 'I cannot go on without your answer. Nothing is half done.' });
+      changed = true;
+    }
     for (const task of state.tasks.filter((one) => one.state === 'working')) {
       const step = (steps.get(task.key) ?? 0) + 1;
       steps.set(task.key, step);

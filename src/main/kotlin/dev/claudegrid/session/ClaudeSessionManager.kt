@@ -1,6 +1,9 @@
 package dev.claudegrid.session
 
 import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
+import com.google.gson.JsonParser
+import com.intellij.ide.IdeEventQueue
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -24,10 +27,12 @@ import dev.claudegrid.compat.TerminalCompat
 import dev.claudegrid.state.ClaudeGridState
 import dev.claudegrid.state.LayoutMode
 import dev.claudegrid.state.SessionState
+import java.awt.KeyboardFocusManager
 import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
 
 interface ClaudeGridListener {
     /** Sessions were added/removed, or layout/maximize changed: the grid must rebuild its splitters. */
@@ -262,6 +267,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         if (!claudeRunning(session) || !terminal.sendPrompt(text)) return false
         // The old verdict is about the previous prompt.
         session.report = null
+        session.setAside = null
         persistSessions()
         setStatus(session, SessionStatus.WORKING)
         return true
@@ -281,13 +287,12 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     internal fun takeQuestion(session: ClaudeSession, asked: JsonObject): CompletableFuture<JsonObject?> {
         val answer = CompletableFuture<JsonObject?>()
         session.question = asked
+        session.userAnswers = false
         if (session.owner != BOARD_OWNER || !questionsAnsweredOnBoard) {
             answer.complete(null)
         } else {
             session.heldQuestion = answer
-            AppExecutorUtil.getAppScheduledExecutorService().schedule({
-                onEdt { if (session.heldQuestion === answer) giveQuestionBack(session) }
-            }, QUESTION_SECONDS, TimeUnit.SECONDS)
+            watch(session, answer)
             // Claude was interrupted while it waited. No hook tells about that, only its title.
             answer.whenComplete { _, _ ->
                 if (answer.isCancelled) onEdt {
@@ -326,12 +331,137 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         publisher.sessionUpdated(session)
     }
 
+    /** The user goes to the pane to answer there, however long that takes. */
+    internal fun answerInPane(session: ClaudeSession) {
+        if (session.status != SessionStatus.NEEDS_INPUT) return
+        session.userAnswers = true
+        session.heldRequests.toList().forEach { release(session, it) }
+        giveQuestionBack(session)
+        publisher.sessionUpdated(session)
+    }
+
+    // --- Nobody answers ---
+
+    private val autoMode: Boolean get() = state.board && state.boardAuto
+
+    /** How long auto mode waits for the user before it goes on without them, in milliseconds. Replaced in tests. */
+    internal var awayTime = AWAY_TIME
+
+    /** Whether the user is at work in the pane right now. The focus alone says little: it stays there when they leave. Replaced in tests. */
+    internal var userIsIn: (ClaudeSession) -> Boolean = { session ->
+        val focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner
+        focused != null && IdeEventQueue.getInstance().idleTime < awayTime &&
+            session.terminal?.component?.let { SwingUtilities.isDescendingFrom(focused, it) } == true
+    }
+
+    /** Whether the task of [session] is set aside if nobody answers what it asks now. */
+    internal fun isSetAsideSoon(session: ClaudeSession): Boolean =
+        autoMode && !session.userAnswers && (session.heldQuestion != null || session.heldRequests.isNotEmpty())
+
+    /**
+     * The pane of [session] asks the user whether [tool] may be used; a question that is asked there counts as well. Claude shows
+     * that at once and takes whatever comes first, the user's decision or the result of this. So auto mode can say no if nobody
+     * is there. A later result does no harm: Claude ignores it.
+     */
+    internal fun takeRequest(session: ClaudeSession, tool: String?, input: JsonObject?): CompletableFuture<JsonObject?> {
+        val answer = CompletableFuture<JsonObject?>()
+        if (session.owner != BOARD_OWNER || !autoMode || session.userAnswers) return answer.also { it.complete(null) }
+        val request = HeldRequest(tool, input, answer)
+        session.heldRequests += request
+        watch(session, answer)
+        answer.whenComplete { _, _ -> if (answer.isCancelled) onEdt { session.heldRequests -= request } }
+        publisher.sessionUpdated(session)
+        return answer
+    }
+
+    /** Claude has used [tool], so the user has allowed it. Claude does not end the hook that still waits for that. */
+    internal fun requestGranted(session: ClaudeSession, tool: String?, input: JsonObject?) {
+        // Once a question is answered, its input has the answers as well.
+        session.heldRequests.filter { it.tool == tool && (it.input == input || it.input?.get("questions")?.equals(input?.get("questions")) == true) }
+            .forEach { release(session, it) }
+    }
+
+    private fun release(session: ClaudeSession, request: HeldRequest) {
+        session.heldRequests -= request
+        request.answer.complete(null)
+    }
+
+    /** The user is writing an answer to [session], so there is no hurry. */
+    internal fun attend(session: ClaudeSession) {
+        session.attendedAt = System.currentTimeMillis()
+    }
+
+    /** Sees to it that nothing waits forever for [answer]: in auto mode the task is set aside, otherwise its pane goes on asking. */
+    private fun watch(session: ClaudeSession, answer: CompletableFuture<JsonObject?>, since: Long = System.currentTimeMillis()) {
+        val now = System.currentTimeMillis()
+        val end = since + TimeUnit.SECONDS.toMillis(QUESTION_SECONDS)
+        val due = (maxOf(since, session.attendedAt) + awayTime).let { if (it > now) it else now + awayTime }
+        AppExecutorUtil.getAppScheduledExecutorService().schedule({
+            onEdt {
+                if (answer.isDone) return@onEdt
+                if (userIsIn(session)) attend(session)
+                val time = System.currentTimeMillis()
+                when {
+                    autoMode && time >= maxOf(since, session.attendedAt) + awayTime -> setAside(session, answer)
+                    time < end -> watch(session, answer, since)
+                    session.heldQuestion === answer -> giveQuestionBack(session)
+                    else -> session.heldRequests.find { it.answer === answer }?.let { release(session, it) }
+                }
+            }
+        }, minOf(due, end) - now, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Nobody is there to answer, and other tasks could go on: Claude is told so. It decides by itself what is easy to undo, or
+     * reports that it is blocked, which makes room for the next task. The user can still answer its question then.
+     */
+    private fun setAside(session: ClaudeSession, answer: CompletableFuture<JsonObject?>) {
+        val request = session.heldRequests.find { it.answer === answer }
+        if (request != null) session.heldRequests -= request else session.heldQuestion = null
+        if (session.status == SessionStatus.NEEDS_INPUT) {
+            val question = session.question
+            if (question != null) session.setAside = question
+            if (session.heldRequests.isEmpty()) {
+                setStatus(session, SessionStatus.WORKING)
+                // It may have been interrupted long ago. No hook tells about that.
+                if (!session.busy) settleSoon(session)
+            }
+        }
+        val asks = request == null || request.input?.has("questions") == true
+        val why = if (asks) BoardPrompts.AWAY_QUESTION else BoardPrompts.AWAY_PERMISSION
+        answer.complete(JsonObject().apply {
+            add("hookSpecificOutput", JsonObject().apply {
+                if (request == null) {
+                    addProperty("hookEventName", "PreToolUse")
+                    addProperty("permissionDecision", "deny")
+                    addProperty("permissionDecisionReason", why)
+                } else {
+                    addProperty("hookEventName", "PermissionRequest")
+                    add("decision", JsonObject().apply {
+                        addProperty("behavior", "deny")
+                        addProperty("message", why)
+                    })
+                }
+            })
+        })
+    }
+
+    /** What [session] has asked while the user was away is answered or no longer of interest. */
+    internal fun forgetSetAside(session: ClaudeSession) {
+        if (session.setAside == null) return
+        session.setAside = null
+        persistSessions()
+        publisher.sessionUpdated(session)
+    }
+
     private fun onEdt(action: () -> Unit) = ApplicationManager.getApplication().invokeLater(action, ModalityState.any(), project.disposed)
 
     /** Records what a worker says about its task; the session counts as finished once its turn ends. */
     fun report(session: ClaudeSession, outcome: Outcome, summary: String, slides: Slides? = null) {
         if (session !in _sessions) return
         session.report = SessionReport(outcome, summary, System.currentTimeMillis(), slides)
+        // It has found a way without the answer.
+        if (outcome == Outcome.DONE) session.setAside = null
         persistSessions()
         publisher.sessionUpdated(session)
         if (slides != null) sweepSlides()
@@ -408,6 +538,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             it.owner = owner
             // The old verdict is about the previous prompt.
             it.report = null
+            it.setAside = null
         } ?: return null
         showWorker()
         return session
@@ -890,6 +1021,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         it.reportSummary = report?.summary
         it.reportedAt = report?.at ?: 0L
         it.reportSlides = report?.slides?.toJson()
+        it.setAside = setAside?.toString()
         it.atWork = isWorker && status.active
         it.awaitingPrompt = isWorker && awaitingPrompt
     }
@@ -903,6 +1035,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         model = s.model
         permissionMode = s.permissionMode
         report = s.toReport()
+        setAside = s.toQuestion()
     }
 
     override fun dispose() {
@@ -924,6 +1057,16 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
         /** How long a question waits on the board before it goes back to its pane. Claude Code ends a hook after ten minutes. */
         internal const val QUESTION_SECONDS = 9 * 60L
+
+        /** In milliseconds. The page of the board says how long it is. */
+        private const val AWAY_TIME = 2 * 60_000L
+
+        /** What a saved session has asked while the user was away, or null. */
+        internal fun SessionState.toQuestion(): JsonObject? = try {
+            setAside?.let { JsonParser.parseString(it) as? JsonObject }
+        } catch (_: JsonParseException) {
+            null
+        }
 
         /** What a saved worker session reported, or null. */
         internal fun SessionState.toReport(): SessionReport? {

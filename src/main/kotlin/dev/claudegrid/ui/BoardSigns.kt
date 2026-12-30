@@ -82,7 +82,7 @@ class BoardSigns(private val project: Project) : Disposable {
         val what = when (task.state) {
             BoardTasks.Shown.ASK -> "An agent has a question"
             BoardTasks.Shown.CHECK -> "An agent is done"
-            else -> "An agent is stuck"
+            else -> if (task.asks) "A task was set aside until you answer" else "An agent is stuck"
         }
         notifications[task.name] = NotificationGroupManager.getInstance().getNotificationGroup(GROUP)
             // It is shown as HTML, and the text may come from anybody who writes into the list.

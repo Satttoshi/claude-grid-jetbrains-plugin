@@ -168,7 +168,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
       case 'sent': choose(key); setNews('Started'); void act({ do: 'start', key }, 'working'); break;
       case 'working': bridge.tell({ do: 'show', key, focus: true }); break;
       case 'ask': if (!task.answerable) bridge.tell({ do: 'show', key, focus: true }); else inRow('[data-choice]'); break;
-      case 'stuck': inRow('textarea'); break;
+      case 'stuck': inRow(task.questions ? '[data-choice]' : 'textarea'); break;
       case 'check': {
         const all = now.current.rows;
         const at = all.findIndex((entry) => entry.task.key === key);

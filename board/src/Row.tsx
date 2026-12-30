@@ -161,6 +161,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
         : <Questions key={JSON.stringify(task.questions)} task={task} questions={task.questions ?? []}>{task.pane && (
           <Button className="bare" onClick={() => tell({ do: 'show', key, focus: true })}>Answer in the pane</Button>
         )}</Questions>)}
+      {state === 'ask' && task.aside && <p className="quiet">If you are away, it is set aside after two minutes and the next task begins. You can still answer then.</p>}
       {(state === 'check' || state === 'leaving') && (
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
@@ -182,12 +183,17 @@ function Body({ task, state }: { task: Task; state: Shown }) {
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
           <Tiles task={task} />
-          {!presenting && (
+          {!presenting && (task.questions && mode !== 'reply' ? (
+            <Questions key={JSON.stringify(task.questions)} task={task} questions={task.questions}>
+              <Button onClick={() => act({ do: 'back', key }, 'ready')}>Put back</Button>
+              {show}
+            </Questions>
+          ) : (
             <Reply task={task} hint={HINTS.stuck}>
               <Button onClick={() => act({ do: 'back', key }, 'ready')}>Put back</Button>
               {show}
             </Reply>
-          )}
+          ))}
         </>
       )}
     </>
@@ -311,7 +317,7 @@ function Questions({ task, questions, children }: { task: Task; questions: Quest
   const send = async (answers: Record<string, string[]>) => {
     const all = questions.map(({ question }) => [question, (answers[question] ?? []).join(', ')] as const);
     if (all.some(([, answer]) => !answer)) return;
-    if (await act({ do: 'answer', key: task.key, answers: Object.fromEntries(all) }, 'working')) questions.forEach((_, at) => writeDraft(`answer ${task.key} ${at}`, ''));
+    if (await act({ do: 'answer', key: task.key, answers: Object.fromEntries(all) }, task.state === 'stuck' ? 'sent' : 'working')) questions.forEach((_, at) => writeDraft(`answer ${task.key} ${at}`, ''));
   };
   const choose = ({ question, multiSelect }: Question, label: string) => {
     const now = chosen[question] ?? [];

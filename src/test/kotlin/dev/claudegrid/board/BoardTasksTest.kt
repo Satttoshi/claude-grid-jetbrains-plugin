@@ -54,6 +54,7 @@ class BoardTasksTest : GridApiTestCase() {
         val folder = root
         try {
             manager.questionsAnsweredOnBoard = false
+            manager.awayTime = 120_000
             tasks.startTime = 15_000
             settle()
             memory.boardTasks = mutableListOf()
@@ -961,6 +962,79 @@ class BoardTasksTest : GridApiTestCase() {
 
         hook(agent, "PermissionRequest", ""","tool_name":"Bash","tool_input":{"command":"git push"}""")
         assertEquals("ask" to "It wants to run `git push`", state("Water") to shown("Water").string("permission"))
+    }
+
+    /** The agent of "Water" asks which can to take, nobody answers, and it reports that it is blocked. */
+    private fun setAside(agent: ClaudeSession) {
+        manager.questionsAnsweredOnBoard = true
+        manager.awayTime = 50
+        val waiting = hookLater(agent, "PreToolUse", ""","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which can?","options":[{"label":"The big one"}]}]}""")
+        settle()
+        PlatformTestUtil.waitWithEventsDispatching("it still waits", { waiting.isDone }, 10)
+        assertTrue("deny" in waiting.get().toString())
+        manager.awayTime = 120_000
+        settle()
+        assertEquals("working", state("Water"))
+        report(agent, "blocked", "I need to know the can. Not committed: hose.txt")
+    }
+
+    fun `test a question that nobody answers makes room for the next task`() {
+        manager.maxParallel = 1
+        add("Paint")
+        val agent = start("Water")
+        auto(true)
+        assertEquals(listOf("working", "ready"), listOf("Water", "Paint").map(::state))
+        setAside(agent)
+        assertEquals(listOf("stuck", "working"), listOf("Water", "Paint").map(::state))
+        val prompt = promptOf(agent("Paint"))
+        assertTrue("the next one knows whose changes there are", "- Task ${shown("Water").string("number")} (Garden): Water the roses\n  Its agent says: I need to know the can. Not committed: hose.txt" in prompt)
+        shown("Water").let {
+            assertTrue(it["answerable"].asBoolean)
+            assertEquals("Which can?", it.getAsJsonArray("questions")[0].asJsonObject.string("question"))
+        }
+        assertTrue(tasks.waiting().single().asks)
+
+        add("Sweep")
+        does("answer", "Water", ""","answers":{"Which can?":"The big one"}""")
+        assertEquals("one agent at a time", listOf("sent", "working"), listOf("Water", "Paint").map(::state))
+        assertEquals("Which can?\nThe big one", sent("Water").string("message"))
+        assertNull(shown("Water")["questions"])
+        val next = agent("Paint").also { hook(it, "SessionStart"); hook(it, "UserPromptSubmit") }
+        report(next)
+        assertEquals("before anything new", listOf("working", "check", "ready"), listOf("Water", "Paint", "Sweep").map(::state))
+        val told = (agent.requireTerminal as FakeTerminal).prompts.single()
+        assertTrue(told, told.startsWith("Which can?\nThe big one\n\n"))
+        assertTrue(told, "git status" in told)
+        assertNull(agent.setAside)
+    }
+
+    fun `test a question that was set aside is still there when its pane is closed`() {
+        memory.board = true
+        val agent = start("Water")
+        memory.boardAuto = true
+        setAside(agent)
+        manager.close(agent)
+        settle()
+        assertEquals("Which can?", shown("Water").getAsJsonArray("questions")[0].asJsonObject.string("question"))
+        assertNotNull("an answer is missing", ask("answer", shown("Water"), ""","answers":{}"""))
+        assertEquals("stuck", state("Water"))
+    }
+
+    fun `test an answer that comes just too late is not lost`() {
+        memory.board = true
+        val agent = start("Water")
+        memory.boardAuto = true
+        manager.questionsAnsweredOnBoard = true
+        manager.awayTime = 50
+        val waiting = hookLater(agent, "PreToolUse", ""","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which can?","options":[{"label":"The big one"}]}]}""")
+        PlatformTestUtil.waitWithEventsDispatching("it still waits", { waiting.isDone }, 10)
+        settle()
+        does("answer", "Water", ""","answers":{"Which can?":"The big one"}""")
+        assertEquals("working", state("Water"))
+        assertEquals("Which can?\nThe big one", sent("Water").string("message"))
+        report(agent, "blocked", "I need to know the can.")
+        assertEquals("it goes on at once", "working", state("Water"))
+        assertEquals("Which can?", prompts().single())
     }
 
     fun `test after a restart everything is where it was`() {

@@ -1,26 +1,56 @@
 package dev.claudegrid.api
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.UIUtil
+import dev.claudegrid.board.BoardPrompts
 import dev.claudegrid.session.BOARD_OWNER
 import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.SessionStatus
 import dev.claudegrid.session.WorkerSpec
+import dev.claudegrid.state.ClaudeGridState
 import dev.claudegrid.ui.GridPanel
 import dev.claudegrid.ui.SessionPane
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
 
 /** What is different for the agents of the board, and what the panes tell it. */
 class BoardAgentTest : GridApiTestCase() {
     private val question = ""","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which colour?","header":"Colour","options":[{"label":"Blue"},{"label":"Red"}],"multiSelect":false}]}"""
 
+    private val memory get() = ClaudeGridState.getInstance(project).state
+    private val push = ""","tool_name":"Bash","tool_input":{"command":"git push"}"""
+
     override fun tearDown() {
         manager.questionsAnsweredOnBoard = false
+        manager.awayTime = 120_000
+        manager.userIsIn = { false }
+        memory.board = false
+        memory.boardAuto = false
         super.tearDown()
+    }
+
+    /** In auto mode, with a user who is away after [time] milliseconds. */
+    private fun auto(time: Long = 50) {
+        memory.board = true
+        memory.boardAuto = true
+        manager.awayTime = time
+        manager.userIsIn = { false }
+    }
+
+    private fun answerTo(waiting: CompletableFuture<JsonObject?>): JsonObject? {
+        PlatformTestUtil.waitWithEventsDispatching("nothing was decided", { waiting.isDone }, 10)
+        return waiting.get()?.getAsJsonObject("hookSpecificOutput")
+    }
+
+    /** Long enough for whatever would be set aside. */
+    private fun letPass(time: Long = 300) {
+        val end = System.currentTimeMillis() + time
+        PlatformTestUtil.waitWithEventsDispatching("the time does not go by", { System.currentTimeMillis() > end }, 10)
     }
 
     private fun boardAgent(): ClaudeSession = manager.createWorker(WorkerSpec(BOARD_OWNER, "#1 Paint the shed", "Paint it"))
@@ -85,13 +115,119 @@ class BoardAgentTest : GridApiTestCase() {
         assertEquals(SessionStatus.IDLE, agent.status)
     }
 
-    fun `test only a question may wait`() {
+    fun `test auto mode sets a question aside that nobody answers`() {
+        auto()
+        manager.questionsAnsweredOnBoard = true
+        val agent = boardAgent()
+        val waiting = hookLater(agent, "PreToolUse", question)
+        assertTrue(manager.isSetAsideSoon(agent))
+        val answer = answerTo(waiting)!!
+        assertEquals("PreToolUse" to "deny", answer.string("hookEventName") to answer.string("permissionDecision"))
+        assertEquals(BoardPrompts.AWAY_QUESTION, answer.string("permissionDecisionReason"))
+        assertEquals(SessionStatus.WORKING, agent.status)
+        assertNull(agent.question)
+        assertFalse(manager.answer(agent, mapOf("Which colour?" to "Blue")))
+
+        call(Caller.Pane(agent.id), GridApi.REPORT_RESULT, """{"outcome":"blocked","summary":"I need the colour"}""")
+        assertEquals("it can still be answered", "Which colour?", agent.setAside!!.getAsJsonArray("questions")[0].asJsonObject.string("question"))
+        call(Caller.Pane(agent.id), GridApi.REPORT_RESULT, """{"outcome":"done","summary":"I took blue"}""")
+        assertNull("it has found a way", agent.setAside)
+    }
+
+    fun `test a question in the pane is set aside as well, and keeps its words until then`() {
+        auto(400)
+        val agent = boardAgent()
+        assertNull("the board is hidden", hook(agent, "PreToolUse", question))
+        val waiting = hookLater(agent, "PermissionRequest", question)
+        assertFalse(waiting.isDone)
+        assertNotNull(agent.question)
+        assertNull("it is no permission", agent.permission)
+        val answer = answerTo(waiting)!!
+        assertEquals("deny", answer.getAsJsonObject("decision").string("behavior"))
+        assertEquals(BoardPrompts.AWAY_QUESTION, answer.getAsJsonObject("decision").string("message"))
+        assertNotNull(agent.setAside)
+        hook(agent, "UserPromptSubmit")
+        assertNull("somebody goes on with it by hand", agent.setAside)
+    }
+
+    fun `test auto mode turns down what nobody allows`() {
+        auto()
+        val agent = boardAgent()
+        val decision = answerTo(hookLater(agent, "PermissionRequest", push))!!.getAsJsonObject("decision")
+        assertEquals("deny" to BoardPrompts.AWAY_PERMISSION, decision.string("behavior") to decision.string("message"))
+        assertEquals(SessionStatus.WORKING, agent.status)
+        assertNull(agent.setAside)
+    }
+
+    fun `test nothing is set aside while the user is there`() {
+        auto()
+        manager.questionsAnsweredOnBoard = true
+        val agent = boardAgent()
+        manager.userIsIn = { true }
+        val waiting = hookLater(agent, "PreToolUse", question)
+        letPass()
+        assertFalse("they are in its pane", waiting.isDone)
+        manager.userIsIn = { false }
+        assertNotNull(answerTo(waiting))
+
+        manager.awayTime = 400
+        val next = hookLater(agent, "PreToolUse", question)
+        letPass(250)
+        manager.attend(agent)
+        letPass(250)
+        assertFalse("they are writing an answer", next.isDone)
+        assertNotNull(answerTo(next))
+    }
+
+    fun `test whoever goes to the pane to answer has all the time`() {
+        auto()
+        manager.awayTime = 200
+        manager.questionsAnsweredOnBoard = true
+        val agent = boardAgent()
+        val waiting = hookLater(agent, "PreToolUse", question)
+        manager.answerInPane(agent)
+        assertNull(waiting.get())
+        assertNull("Claude asks in the pane", hook(agent, "PermissionRequest", question))
+        assertFalse(manager.isSetAsideSoon(agent))
+        assertNotNull(agent.question)
+        hook(agent, "PostToolUse", question)
+
+        val permission = hookLater(agent, "PermissionRequest", push)
+        assertFalse("that was about the last question", permission.isDone)
+        manager.answerInPane(agent)
+        assertNull(permission.get())
+        assertEquals(SessionStatus.NEEDS_INPUT, agent.status)
+    }
+
+    fun `test what the user has allowed is not turned down later`() {
+        auto(200)
+        val agent = boardAgent()
+        val waiting = hookLater(agent, "PermissionRequest", push)
+        val other = hookLater(agent, "PermissionRequest", push.replace("push", "pull"))
+        hook(agent, "PostToolUse", push)
+        assertNull(waiting.get())
+        assertFalse(other.isDone)
+        assertNotNull(answerTo(other))
+        assertNull(agent.setAside)
+    }
+
+    fun `test only auto mode and only the board turn something down`() {
+        val agent = boardAgent()
+        assertNull(hook(agent, "PermissionRequest", push))
+        auto()
+        assertNull(hook(createWorker(extra = ""","parallel":true"""), "PermissionRequest", push))
+        val waiting = hookLater(agent, "PermissionRequest", push)
+        manager.close(agent)
+        assertNull(waiting.get())
+    }
+
+    fun `test only what the user is asked may wait`() {
         val hooks = JsonParser.parseString(Files.readString(ConversationTracker.settingsFile)).asJsonObject.getAsJsonObject("hooks")
         val all = hooks.entrySet().flatMap { (event, entries) -> entries.asJsonArray.map { event to it.asJsonObject } }
         for ((event, entry) in all) {
             val hook = entry.getAsJsonArray("hooks")[0].asJsonObject
             if ("curl" !in hook.string("command")!!) continue
-            val waits = entry.string("matcher") == "AskUserQuestion"
+            val waits = entry.string("matcher") == "AskUserQuestion" || event == "PermissionRequest"
             assertEquals(event, waits, "-m 5 " !in hook.string("command")!!)
             assertEquals(event, if (waits) 600 else null, hook["timeout"]?.asInt)
         }

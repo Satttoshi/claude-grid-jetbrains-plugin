@@ -1,5 +1,9 @@
 package dev.claudegrid.board
 
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import dev.claudegrid.api.string
+
 /** What the agents of the board are told. */
 internal object BoardPrompts {
     /** What a prompt is made of, apart from its task. */
@@ -14,6 +18,8 @@ internal object BoardPrompts {
         val meanwhile: List<ListedTask> = emptyList(),
         /** What the task builds on, reported but not accepted yet. */
         val basis: List<ListedTask> = emptyList(),
+        /** Tasks that were begun and wait for the user, with what their agents have said last. */
+        val open: List<Pair<ListedTask, String>> = emptyList(),
     )
 
     /** For a new session. [said] is what the last agent has reported, in full. */
@@ -30,12 +36,18 @@ internal object BoardPrompts {
                 "committed), then go on from the last line:\n\n" + notes.takeLast(MAX_NOTES).joinToString("\n") { "- $it" }
         },
         said?.let { "The last report in full:\n\n${it.take(MAX_SAID)}" },
+        around.open.takeIf { it.isNotEmpty() }?.let { others ->
+            "These tasks were begun and wait for the user. Their agents may have left changes in this folder that are not committed. Such changes belong to " +
+                "those tasks, not to yours: leave them as they are, do not commit them, and do not take them for mistakes. If you cannot do your task " +
+                "without touching them, say so in your report.\n\n" +
+                others.takeLast(MAX_OPEN).joinToString("\n") { (task, report) -> "- Task ${task.number} (${task.place}): ${task.title}\n  Its agent says: ${short(report)}" }
+        },
         around.instructions.ifBlank { null }?.let { "What this project tells every agent that works on a task:\n\n$it" },
         """
         How to work:
         - The instructions of the project (CLAUDE.md) apply.
         - Nobody reads along. Decide small things yourself and mention them in your report.
-        - If a decision is the user's and you cannot go on without it, ask with your question tool: the user gets it on the board. Give choices and say which one you recommend.
+        - If a decision is the user's and you cannot go on without it, ask with your question tool: the user gets it on the board. Give choices and say which one you recommend. Ask before you have changed much. If the user is away, Claude Grid turns the question down after a while and tells you how to go on.
         - If the task changes something that can be seen or heard, keep how it was before you change it (a picture, a copy of the sound), outside of the project or where it is ignored. Your report can show both.
         - Check your work the way the project does it, and look at the result yourself before you call it done.
         - Commit only if the project's instructions say so, and then only your own changes.
@@ -63,11 +75,31 @@ internal object BoardPrompts {
      * For the session that has worked on the task before and is still there. [report] is the file with what the project wants its
      * reports to be like, if there is one.
      */
-    fun message(message: String, report: String? = null): String = if (message.startsWith("/")) message else "$message\n\n${again(report)}"
+    fun message(message: String, report: String? = null): String = if (message.startsWith("/")) message else
+        "$message\n\nOther agents may have worked in this folder since your report: look at what is there (`git status`, `git log`), and leave alone what is not yours. ${again(report)}"
 
     /** For a session that was closed and knows its conversation. */
     fun reopened(message: String, report: String? = null): String = if (message.startsWith("/")) message else
         "This session was closed and is open again. Files may have changed since. The user has read your last report and says:\n\n$message\n\n${again(report)}"
+
+    /** How an agent leaves its task to be continued later. */
+    private const val STOP = "Leave the project in a state in which others can work on: finish what is half done or take it back, but only what is yours. Then call " +
+        "report_result with the outcome blocked. Say there what you need from the user, and name the files with changes of yours that are not committed, since " +
+        "the next agent works in the same folder. The user answers later, and then you go on with this task."
+
+    /** For an agent whose question nobody has answered in time. */
+    const val AWAY_QUESTION = "The user is away and has not answered. This comes from Claude Grid, which sets the task aside so that others can go on. Do not ask " +
+        "again now. If the choice you recommend is easy to undo, take it and go on, and say in your report what you have asked and what you have decided. " +
+        "Otherwise stop here. $STOP"
+
+    /** For an agent that waits to be allowed something, and nobody has decided about that in time. */
+    const val AWAY_PERMISSION = "The user is away and could not allow this. This comes from Claude Grid, which sets the task aside so that others can go on. Do not " +
+        "try the same again, and do not work around what the permission protects. If your task can be done without it, go on that way. Otherwise stop here. $STOP"
+
+    /** What the user has [answered], by question, once the agent has reported that it is blocked. */
+    fun answers(asked: JsonObject, answered: Map<String, String>): String? =
+        (asked["questions"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.string("question") }
+            ?.map { question -> "$question\n${answered[question]?.ifBlank { null } ?: return null}" }?.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
 
     /** For a session that was working when the IDE was closed or has crashed. It knows its conversation. */
     const val INTERRUPTED = "The IDE was closed while you were working on your task, and this session is open again. Go on where you " +
@@ -95,4 +127,5 @@ internal object BoardPrompts {
     private const val MAX_NOTE = 400
     private const val MAX_NOTES = 20
     private const val MAX_SAID = 8000
+    private const val MAX_OPEN = 10
 }

@@ -6,6 +6,9 @@ import com.intellij.openapi.util.Disposer
 import dev.claudegrid.compat.EmbeddedTerminal
 import java.util.concurrent.CompletableFuture
 
+/** A hook of Claude that waits together with the user: its pane asks whether [tool] may be used with [input]. */
+internal class HeldRequest(val tool: String?, val input: JsonObject?, val answer: CompletableFuture<JsonObject?>)
+
 /**
  * One Claude Code session: a shell in [workDir] running `claude`.
  * [id] identifies the pane (stable for its whole life, exported as `CLAUDE_GRID_SESSION`). [conversationId] is the
@@ -103,6 +106,19 @@ class ClaudeSession(
     /** Claude's hook, which waits for the answer to [question]. Meanwhile the pane shows no question. */
     internal var heldQuestion: CompletableFuture<JsonObject?>? = null
 
+    /** What the pane asks the user while auto mode is on. Claude's hooks wait as well, see [ClaudeSessionManager.takeRequest]. */
+    internal val heldRequests = mutableListOf<HeldRequest>()
+
+    /** The user has gone to the pane to answer there, so nobody else decides about it. */
+    internal var userAnswers: Boolean = false
+
+    /** Epoch millis of when the user was last seen answering. */
+    internal var attendedAt: Long = 0
+
+    /** What Claude has asked while the user was away. It was told to go on without an answer, or to report that it cannot. */
+    var setAside: JsonObject? = null
+        internal set
+
     /** Claude's final message of the last finished turn. */
     var lastMessage: String? = null
         internal set
@@ -117,6 +133,7 @@ class ClaudeSession(
         if (status != SessionStatus.NEEDS_INPUT) {
             question = null
             permission = null
+            userAnswers = false
         }
         this.status = status
         statusDetail = detail
@@ -139,5 +156,6 @@ class ClaudeSession(
 
     override fun dispose() {
         heldQuestion?.complete(null)
+        heldRequests.toList().forEach { it.answer.complete(null) }
     }
 }

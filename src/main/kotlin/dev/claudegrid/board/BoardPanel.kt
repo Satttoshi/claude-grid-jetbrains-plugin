@@ -161,6 +161,7 @@ class BoardPanel(
                 val name = (listOf(field) + key).joinToString(" ")
                 val before = name in board.drafts
                 board.saveDraft(name, word("text").orEmpty())
+                if (field == "answer") task?.let { tasks.sessionOf(it[0]) }?.let(manager::attend)
                 // Auto mode leaves a task alone while its text is being changed.
                 if (board.auto && (name in board.drafts) != before) tasks.refresh()
             }

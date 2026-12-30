@@ -27,6 +27,7 @@ import dev.claudegrid.session.BOARD_OWNER
 import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
+import dev.claudegrid.session.ClaudeSessionManager.Companion.toQuestion
 import dev.claudegrid.session.ClaudeSessionManager.Companion.toReport
 import dev.claudegrid.session.Outcome
 import dev.claudegrid.session.SessionReport
@@ -207,14 +208,20 @@ class BoardTasks(private val project: Project) : Disposable {
     // --- Agents ---
 
     /** What is known about the last session of a task, open or closed. */
-    private class Agent(val session: ClaudeSession?, val report: SessionReport?, val exists: Boolean)
+    private class Agent(
+        val session: ClaudeSession?,
+        val report: SessionReport?,
+        /** What it has asked while the user was away. */
+        val asked: JsonObject?,
+        val exists: Boolean,
+    )
 
     private fun agentOf(task: ListedTask): Agent? {
         val id = remembered(task)?.session ?: return null
         // Another caller may have reopened it for something else.
-        manager.sessions.find { it.id == id }?.let { return if (it.owner == BOARD_OWNER) Agent(it, it.report, true) else null }
+        manager.sessions.find { it.id == id }?.let { return if (it.owner == BOARD_OWNER) Agent(it, it.report, it.setAside, true) else null }
         val closed = manager.closedSessions.find { it.id == id }
-        return Agent(null, closed?.toReport(), closed != null)
+        return Agent(null, closed?.toReport(), closed?.toQuestion(), closed != null)
     }
 
     /** The open session that works or has worked on [task]. */
@@ -763,7 +770,10 @@ class BoardTasks(private val project: Project) : Disposable {
         val report = textFor(now.settings.report)
         val meanwhile = onEdt { list.tasks.filter { it.key != task.key && it.number != null && shown(it) in setOf(Shown.WORKING, Shown.ASK) } }
         val basis = onEdt { queue.links(list).filter { !it.apart && it.task == task.number.toString() }.mapNotNull { link -> list.tasks.find { it.key == link.other && shown(it) == Shown.CHECK } } }
-        val prompt = BoardPrompts.start(task, BoardPrompts.Around(list.place(task.place)?.note.orEmpty(), instructions, report, meanwhile, basis), said)
+        val open = onEdt {
+            list.tasks.filter { it.key != task.key && it.number != null && reached(it) == Shown.STUCK }.map { it to said(it, Shown.STUCK, agentOf(it)).orEmpty() }
+        }
+        val prompt = BoardPrompts.start(task, BoardPrompts.Around(list.place(task.place)?.note.orEmpty(), instructions, report, meanwhile, basis, open), said)
         onEdt { link(task, manager.createWorker(WorkerSpec(BOARD_OWNER, BoardPrompts.title(task), prompt))) }
     }
 
@@ -819,11 +829,11 @@ class BoardTasks(private val project: Project) : Disposable {
     }
 
     /** Sends a task back to the approved ones. No agent hears of it before the user starts it, or auto mode does. */
-    private fun reply(ask: JsonObject, wanted: String) {
+    private fun reply(ask: JsonObject, wanted: String, expected: Set<Shown> = setOf(Shown.CHECK, Shown.STUCK)) {
         val message = limited(wanted).trim()
         if (message.isEmpty()) throw BoardProblem("Write what is missing first.")
         lateinit var sent: ListedTask
-        changeTask(ask, setOf(Shown.CHECK, Shown.STUCK), "Its agent is busy at the moment. Send it back when that is done.") { list, task ->
+        changeTask(ask, expected, "Its agent is busy at the moment. Send it back when that is done.") { list, task ->
             // Only what is in the list has a number, and only with that it can be followed.
             sent = task.copy(number = task.number ?: nextNumber(list))
             list.replace(task, sent)
@@ -865,7 +875,11 @@ class BoardTasks(private val project: Project) : Disposable {
         val answers = (ask["answers"] as? JsonObject)?.entrySet()?.associate { (question, answer) -> question to answer.asString }.orEmpty()
         val list = checkNotNull(known).list
         val answered = onEdt { list.tasks.find { it.key == key }?.let(::sessionOf)?.let { manager.answer(it, answers) } }
-        if (answered != true) throw BoardProblem("Its question is back in its pane. Answer it there.")
+        if (answered == true) return
+        // It was set aside, so nobody waits for the answer. It goes out like any other message, and the agent may still be about to stop.
+        val message = onEdt { list.tasks.find { it.key == key }?.let(::agentOf)?.asked?.let { BoardPrompts.answers(it, answers) } }
+            ?: throw BoardProblem("Its question is back in its pane. Answer it there.")
+        reply(ask, message, setOf(Shown.WORKING, Shown.CHECK, Shown.STUCK))
     }
 
     // --- For the page and the panes. On the EDT. ---
@@ -881,11 +895,11 @@ class BoardTasks(private val project: Project) : Disposable {
     fun keyOf(name: String): String = names.key(name)
 
     /** A task that waits for the user. */
-    internal class Waiting(val name: String, val title: String, val state: Shown)
+    internal class Waiting(val name: String, val title: String, val state: Shown, val asks: Boolean)
 
     internal fun waiting(): List<Waiting> = known?.list?.tasks.orEmpty().mapNotNull { task ->
         val shown = shown(task)?.takeIf { it == Shown.ASK || it == Shown.CHECK || it == Shown.STUCK } ?: return@mapNotNull null
-        Waiting(names.name(task.key), task.title, shown)
+        Waiting(names.name(task.key), task.title, shown, shown == Shown.STUCK && agentOf(task)?.asked != null)
     }
 
     /** What the page shows (`BoardState` in bridge.ts), or null if nothing was read yet. */
@@ -954,11 +968,16 @@ class BoardTasks(private val project: Project) : Disposable {
                 if (shown == Shown.ASK) {
                     if (questions != null) add("questions", questions) else addProperty("permission", session?.permission ?: if (session?.let(::isHeldUp) == true) HELD_UP else "It waits for you in its pane.")
                     addProperty("answerable", session?.heldQuestion != null)
+                    if (session?.let(manager::isSetAsideSoon) == true) addProperty("aside", true)
                 }
             }
             Shown.CHECK, Shown.STUCK -> {
                 addProperty("said", said(task, shown, agent))
                 agent?.report?.slides?.let { add("slides", picture(it)) }
+                if (shown == Shown.STUCK) (agent?.asked?.get("questions") as? JsonArray)?.let {
+                    add("questions", it)
+                    addProperty("answerable", true)
+                }
             }
             Shown.SENT -> addProperty("said", said(task, reached(task), agent))
         }

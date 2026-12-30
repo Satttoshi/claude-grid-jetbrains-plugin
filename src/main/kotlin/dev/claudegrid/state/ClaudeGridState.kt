@@ -43,6 +43,8 @@ class SessionState : BaseState() {
     var reportedAt by property(0L)
     /** What it has shown with that, see [dev.claudegrid.session.Slides.toJson]. */
     var reportSlides by string()
+    /** What it has asked while the user was away, as JSON, see [dev.claudegrid.session.ClaudeSession.setAside]. */
+    var setAside by string()
     /**
      * Only for open sessions that were started for a task: it is active right now, and its prompt was not accepted yet. If that
      * is what was saved last, the IDE was closed in the middle of it.
