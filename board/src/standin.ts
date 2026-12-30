@@ -76,6 +76,9 @@ const tasks = (): Omit<Task, 'seen'>[] => [
     said: 'The gauge answers only with a password, and I found none in the project. I need it, or somebody who can reset the gauge.' },
   { key: 't35', number: 35, place: 'App', state: 'working', pane: true, since: minutes(3), text: 'Draw the week as one line\nToday is thicker than the other days.' },
   { key: 't36', number: 36, place: 'Website', state: 'ready', text: 'Round the temperature to half degrees\nThen /submit it. See https://example.org/rounding (only the first part).' },
+  { key: 't44', number: 44, place: 'App', state: 'ready', text: 'Set the units in one place\nEvery number of the app reads them from there.' },
+  { key: 't45', number: 45, place: 'App', state: 'ready', text: 'Let the week be swiped sideways' },
+  { key: 't46', number: 46, place: 'Docs', state: 'ready', text: 'Describe what the colours of the map mean' },
   { key: 't37', number: null, place: 'Sensors', state: 'idea', text: 'Say when a sensor has been silent for an hour\nOnly once, and again when it is back.' },
   { key: 't38', number: null, place: 'Website', state: 'idea', text: 'Let visitors choose between °C and °F, and remember it for the next visit without asking for an account' },
   { key: 't39', number: null, place: 'Docs', state: 'idea', text: 'Explain how to hang up a sensor\nWith a drawing: **north side**, two metres high, never above a <b>dark</b> roof.' },
@@ -93,6 +96,13 @@ const rare = (): Omit<Task, 'seen'>[] => [
   { key: 't41', number: 41, place: 'Docs', state: 'idea', text: 'Draw the wiring of the rain gauge', hint: 'It is approved in the list, but not by you on this computer.' },
 ];
 
+/** Which tasks depend on each other. */
+interface Tie { task: string; other: string; kind: 'after' | 'apart'; why: string }
+const ties = (): Tie[] => [
+  { task: 't36', other: 't44', kind: 'after', why: 'both change how numbers are written, and that one decides where' },
+  { task: 't45', other: 't35', kind: 'apart', why: 'both change the drawing of the week' },
+];
+
 const scripts: Record<string, Script> = {
   t35: { steps: 3, said: 'The week is one line now, and today is drawn thicker.\n\nTo see it: open the app and swipe to “Week”.' },
 };
@@ -106,32 +116,74 @@ export function standIn(): Bridge {
       ...['Sensors', 'Website', 'Docs'].map((name) => ({ name, note: '', seen: '' })),
     ],
     agents: { active: 0, limit: 3 }, done: wanted.has('empty') ? 0 : 12,
-    auto: wanted.has('auto'), ...(wanted.has('rare') && { autoOff: 'Auto mode is off: an error stopped the agent of task 32 (rate_limit).', problem: '.claude-grid/board.json cannot be used: elsewhere.md is not in the project.' }),
+    auto: wanted.has('auto'), ...(wanted.has('rare') && { autoOff: 'Auto mode is off: an error stopped the agent of task 32 (rate_limit).', notCompared: 'The command claude was not found.', problem: '.claude-grid/board.json cannot be used: elsewhere.md is not in the project.' }),
   };
   const ears = new Set<(message: FromPlugin) => void>();
   const steps = new Map<string, number>();
   const answered = new Set<string>(['t35']);
   /** What a task was before it was sent back. */
   const before = new Map<string, 'check' | 'stuck'>();
-  let next = 40;
+  let next = 50;
+  let links = ties();
+
+  /** The approved ones, with what they need in front of them, as the plugin does it. */
+  const queue = () => {
+    const ready = state.tasks.filter((task) => task.state === 'ready');
+    const order = new Set<Task>();
+    const take = (task: Task) => {
+      if (order.has(task)) return;
+      for (const { other } of links.filter((link) => link.kind === 'after' && link.task === task.key)) {
+        const needed = ready.find(({ key }) => key === other);
+        if (needed) take(needed);
+      }
+      order.add(task);
+    };
+    ready.forEach(take);
+    return [...order];
+  };
+  const linksOf = (task: Task) => {
+    const all = links.filter((link) => link.task === task.key).flatMap(({ kind, other, why }) => {
+      const found = state.tasks.find(({ key }) => key === other);
+      if (!found?.number || (kind === 'after' ? ['idea', 'check'] : ['idea', 'check', 'stuck', 'sent']).includes(found.state)) return [];
+      return [{ kind, key: other, number: found.number, why, holds: kind === 'after' || found.state !== 'ready' }];
+    });
+    return all.length ? all : undefined;
+  };
+  const sort = () => {
+    const order = queue();
+    state.tasks = [...state.tasks.filter((task) => task.state !== 'ready'), ...order];
+    for (const task of state.tasks) {
+      const found = task.state === 'ready' ? linksOf(task) : undefined;
+      if (found) task.links = found; else delete task.links;
+    }
+  };
 
   const busy = () => state.tasks.filter((task) => task.state === 'working' || task.state === 'ask').length;
-  const picture = (): BoardState => structuredClone({ ...state, agents: { active: busy(), limit: 3 } });
+  const picture = (): BoardState => {
+    sort();
+    return structuredClone({ ...state, agents: { active: busy(), limit: 3 } });
+  };
   const publish = () => ears.forEach((hear) => hear({ is: 'state', state: picture() }));
   const start = (task: Task) => {
     Object.assign(task, { state: 'working', since: Date.now(), pane: true, said: undefined, slides: undefined, questions: undefined, sent: undefined });
     steps.set(task.key, 0);
   };
 
+  const compare = () => {
+    state.comparing = true;
+    setTimeout(() => { delete state.comparing; publish(); }, 3000);
+  };
+
   const change = (ask: Ask): string | null => {
     if (ask.do === 'auto') { state.auto = ask.on; delete state.autoOff; return null; }
     if (ask.do === 'add') {
-      const first = state.tasks.findIndex((task) => task.state === 'idea');
       const task: Task = { seen: '', key: `t${next}`, number: ask.approve ? next : null, place: ask.place, state: ask.approve ? 'ready' : 'idea', text: ask.text };
-      state.tasks.splice(first < 0 ? state.tasks.length : first, 0, task);
+      state.tasks.push(task);
+      if (ask.approve) compare();
       next++;
       return null;
     }
+    if (ask.do === 'compare') { delete state.notCompared; compare(); return null; }
     if (ask.do === 'addPlace') {
       const there = state.places.find(({ name }) => name.toLowerCase() === ask.name.toLowerCase());
       if (there) return `There is already a category called ${there.name}.`;
@@ -153,7 +205,23 @@ export function standIn(): Bridge {
     const task = state.tasks.find((one) => one.key === ask.key);
     if (!task) return 'This task is no longer in the list.';
     switch (ask.do) {
-      case 'approve': task.state = 'ready'; delete task.held; task.number ??= Number(task.key.slice(1)); return null;
+      case 'approve':
+        Object.assign(task, { state: 'ready', number: task.number ?? Number(task.key.slice(1)) });
+        delete task.held;
+        state.tasks = [...state.tasks.filter((one) => one !== task), task];
+        compare();
+        return null;
+      case 'move': {
+        const others = queue().filter((one) => one !== task);
+        const at = ask.before ? others.findIndex(({ key }) => key === ask.before) : others.length;
+        if (at < 0) return 'The order has changed in the meantime. Look at it again.';
+        const order = others.toSpliced(at, 0, task);
+        const placeOf = (key: string) => order.findIndex((one) => one.key === key);
+        links = links.filter(({ kind, task: one, other }) => kind === 'apart' || placeOf(one) < 0 || placeOf(other) < 0 || placeOf(one) > placeOf(other));
+        state.tasks = [...state.tasks.filter((one) => one.state !== 'ready'), ...order];
+        return null;
+      }
+      case 'unlink': links = links.filter((link) => link.task !== ask.key || link.other !== ask.other); return null;
       case 'unapprove': task.state = 'idea'; return null;
       case 'edit': task.text = ask.text; task.place = ask.place; return null;
       case 'remove': state.tasks = state.tasks.filter((one) => one !== task); return null;
@@ -164,7 +232,7 @@ export function standIn(): Bridge {
         start(task);
         return null;
       case 'accept': state.tasks = state.tasks.filter((one) => one !== task); state.done++; return null;
-      case 'back': Object.assign(task, { state: 'ready', held: 'An agent has begun with it before, so it waits until you start it.', said: undefined, slides: undefined, questions: undefined, since: undefined, pane: false, sent: undefined }); return null;
+      case 'back': Object.assign(task, { state: 'ready', held: 'An agent has begun with it before, so it waits until you start it.', said: undefined, slides: undefined, questions: undefined, since: undefined, pane: false, sent: undefined }); state.tasks = [task, ...state.tasks.filter((one) => one !== task)]; return null;
       case 'unsend':
         if (!task.sent) return 'It was sent in the meantime.';
         Object.assign(task, { state: task.state === 'sent' ? before.get(task.key) ?? 'check' : task.state, sent: undefined });
@@ -197,7 +265,7 @@ export function standIn(): Bridge {
     }
     const [sent] = state.tasks.filter((task) => task.state === 'sent').sort((one, other) => (one.sent?.at ?? 0) - (other.sent?.at ?? 0));
     if (state.auto && sent && busy() < 3) { answered.add(sent.key); start(sent); changed = true; }
-    const waiting = state.tasks.find((task) => task.state === 'ready' && !task.held);
+    const waiting = state.comparing ? undefined : queue().find((task) => !task.held && !linksOf(task)?.some(({ holds }) => holds));
     if (state.auto && waiting && busy() < 3) { start(waiting); changed = true; }
     if (changed) publish();
   };

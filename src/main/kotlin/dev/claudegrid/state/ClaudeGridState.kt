@@ -81,6 +81,12 @@ class GridState : BaseState() {
     var boardDrafts by map<String, String>()
     /** What the board remembers about tasks, the newest last. Only here an approval counts. */
     var boardTasks by list<BoardTaskState>()
+    /** The numbers of the approved tasks in the order the user wants, see [dev.claudegrid.board.BoardQueue]. */
+    var boardQueue by list<String>()
+    /** Which tasks depend on each other, as Claude has found out. */
+    var boardLinks by list<BoardLinkState>()
+    /** Claude looks for that whenever a task is approved. */
+    var boardLinking by property(true)
     /** The buttons the user has made for finished tasks. */
     var boardButtons by list<BoardButtonState>()
 }
@@ -104,6 +110,23 @@ class BoardTaskState : BaseState() {
     /** What the user has sent back. An agent gets it once they start the task, or from auto mode, the oldest first. */
     var message by string()
     var messageAt by property(0L)
+    /** The fingerprint of the text that Claude has compared with the other tasks since it was approved. */
+    var compared by string()
+}
+
+/**
+ * [task] should wait for [other], or if they are [apart], only not be worked on at the same time. Both are numbers. It counts
+ * as long as both texts are the ones that were compared.
+ */
+class BoardLinkState : BaseState() {
+    var task by string()
+    var taskText by string()
+    var other by string()
+    var otherText by string()
+    var apart by property(false)
+    var why by string()
+    /** The user does not want it. It is kept, so that it is not found again. */
+    var removed by property(false)
 }
 
 /** A button of the board that sends [prompt] to the agent of a finished task. */

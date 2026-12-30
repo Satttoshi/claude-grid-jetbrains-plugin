@@ -21,6 +21,12 @@ export interface BoardTools {
   setMode(mode: Mode | null): void;
   /** Changes a task. It is shown `as` that at once; if the plugin refuses, it goes back and says why. */
   act(ask: TaskAsk, as?: Shown): Promise<boolean>;
+  /** The numbers of the tasks that another one names. */
+  named: Set<number>;
+  /** The place of an approved task among them, from 1 on. */
+  placeOf(key: string): number;
+  /** Lights up a task that another one names. */
+  hint(key: string | null): void;
   /** What Enter does with it. */
   step(task: Task, state: Shown): void;
   /** Puts what was sent back into its field again. */
@@ -122,8 +128,13 @@ const GLYPHS: Record<Shown, React.ReactNode> = {
   leaving: <><circle cx="9" cy="9" r="7" /><path d="M5.8 9.3l2.3 2.3 4.2-4.8" /></>,
 };
 
-export const Glyph = ({ state, name, means }: { state: Shown; name: string; means: string }) => (
-  <span key={state} className="symbol" {...tip(name, means)}><svg className="glyph" viewBox="0 0 18 18" aria-hidden="true">{GLYPHS[state]}</svg></span>
+/** An approved task shows its `place` in the order instead of a dot. */
+export const Glyph = ({ state, name, means, place }: { state: Shown; name: string; means: string; place?: number }) => (
+  <span key={state} className="symbol" {...tip(name, means)}>
+    <svg className="glyph" viewBox="0 0 18 18" aria-hidden="true">
+      {place ? <><circle cx="9" cy="9" r="8" /><text className={place > 9 ? 'long' : ''} x="9" y="9">{place}</text></> : GLYPHS[state]}
+    </svg>
+  </span>
 );
 
 export function Button({ main, bad, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { main?: boolean; bad?: boolean }) {

@@ -91,6 +91,10 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text) 45%, transparent); }
 .list h2 { font: inherit; font-size: .93rem; font-weight: 600; color: var(--quiet); padding: .85rem .6rem .3rem; }
 .list h2 span { font-weight: 400; margin-left: .2rem; }
+.list h2 .comparing { float: right; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-weight: 400; color: var(--quiet); }
+.list h2 button.comparing { text-decoration: underline dotted; text-underline-offset: .2em; }
+.list h2 button.comparing:hover { color: var(--text); }
+.comparing i { display: inline-block; width: .75rem; height: .75rem; margin-right: .45rem; vertical-align: -.08rem; border: 1.5px solid color-mix(in srgb, var(--link) 35%, transparent); border-top-color: var(--link); border-radius: 99px; animation: turn 1s linear infinite; }
 .empty { color: var(--quiet); padding: 1.4rem .7rem; max-width: 30rem; }
 
 .row { border: 1px solid transparent; border-radius: 9px; margin-bottom: 2px; position: relative; }
@@ -99,13 +103,31 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 .row.check[data-open] { border-color: var(--link); }
 .row:is(.ask, .stuck)[data-open] { border-color: var(--bad); }
 .row[data-lifted] { z-index: 2; background: var(--ground); border-color: var(--line); box-shadow: 0 6px 18px #0004; }
-.head { display: grid; grid-template-columns: 1.4rem minmax(0, 1fr) auto; gap: .65rem; align-items: center; min-height: 2.9rem; padding: .2rem .45rem .2rem .55rem; }
+.head { display: grid; grid-template-columns: 1.4rem minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; gap: .65rem; align-items: center; min-height: 2.9rem; padding: .2rem .45rem .2rem .55rem; }
 .title { text-align: start; background: none; border: 0; border-radius: 5px; padding: .4rem .2rem; margin-inline: -.2rem; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The keys choose a task, not its title. */
 .title:focus-visible { outline: 0; }
 .row:has(> .head > .title:focus-visible) { outline: 2px solid var(--link); outline-offset: -1px; }
 [data-open] > .head > .title { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
 .since { color: var(--quiet); font-variant-numeric: tabular-nums; padding-inline: .5rem; }
+.number { color: var(--quiet); font-variant-numeric: tabular-nums; }
+/* What an approved task waits for. */
+.ties { list-style: none; padding: 0 .55rem .45rem 2.6rem; margin-top: -.4rem; color: var(--quiet); font-size: .93rem; }
+.ties li { display: flex; align-items: center; gap: .2rem; }
+.ties li > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-open] > .ties li > span { white-space: normal; }
+.untie { flex: none; width: 1.6rem; height: 1.6rem; padding: .4rem; border: 0; border-radius: 5px; background: none; }
+.untie svg { display: block; fill: none; stroke: var(--quiet); stroke-width: 1.6; stroke-linecap: round; }
+.untie:hover { background: var(--line); }
+.untie:hover svg { stroke: var(--text); }
+.row[data-hinted] { background: var(--hover); border-color: var(--link); }
+/* The approved ones can be dragged: the row follows the pointer, and the others make room. */
+.row.ready > .head { touch-action: none; }
+.row.ready:is(:has(~ .ready), .ready ~ .ready) > .head::before { content: ''; position: absolute; left: .12rem; top: .85rem; width: .3rem; height: 1.2rem; background: radial-gradient(circle, var(--quiet) 45%, transparent 50%) 0 0 / .3rem .4rem; }
+.row.ready:not(:hover) > .head::before { display: none; }
+[data-dragging], [data-dragging] * { cursor: grabbing !important; }
+.list[data-dragging] .row { transition: transform .16s ease-out; }
+.list[data-dragging] .row[data-dragged] { z-index: 3; transition: none; background: var(--ground); border-color: var(--link); box-shadow: 0 6px 18px #0004; }
 .trouble { color: var(--bad); padding: 0 .9rem .6rem 2.6rem; animation: appear .26s ease-out; }
 .new .trouble { padding: .5rem .2rem 0; }
 .body { height: 0; overflow: hidden; visibility: hidden; transition: visibility 0s .38s !important; }
@@ -140,6 +162,8 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 .glyph { width: 1.4rem; height: 1.4rem; overflow: visible; animation: pop .22s ease-out; }
 .glyph circle, .glyph path { fill: none; stroke: var(--quiet); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ready .glyph circle, .working .glyph .turn, .sent .glyph :is(circle, path) { stroke: var(--link); }
+.glyph text { fill: var(--link); font-size: 10.5px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+.glyph text.long { font-size: 8.5px; }
 .ready .glyph .dot { fill: var(--link); stroke: none; }
 .glyph .turn { animation: turn 1s linear infinite; transform-origin: 9px 9px; }
 :is(.ask, .stuck) .glyph :is(circle, path) { stroke: var(--bad); }

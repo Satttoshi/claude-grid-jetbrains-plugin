@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import type { BoardState, Bridge, Look, OwnButton, Skill, Task, TaskAsk } from './bridge';
 import { Glide, LEAVE_TIME } from './Glide';
+import { useDrag } from './drag';
 import { Field } from './Field';
 import { BoardContext, Places, titleOf, useBoard, useDraft, type BoardTools, type Mode, type Shown } from './parts';
 import { HINTS, Reply, Row } from './Row';
@@ -28,13 +30,23 @@ interface Entry { task: Task; state: Shown }
 /** Until the list was read. */
 const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0 }, auto: false, done: 0 };
 
-/** In auto mode, what was sent back goes on before anything new, the oldest first. The others stay as they are in the list. */
-const turn = ({ task, state }: Entry) => (state === 'sent' ? task.sent?.at ?? Number.MAX_SAFE_INTEGER : Number.MAX_VALUE);
+/**
+ * What was sent back goes on before anything new, the oldest first. Then the approved ones in their order, `moved` if the
+ * user has just changed it: one that was put back is the next again, and one that was approved just now the last. All others
+ * stay as they are in the list.
+ */
+function turn({ task, state }: Entry, moved: string[] | null) {
+  if (state === 'sent') return [0, task.sent?.at ?? Number.MAX_SAFE_INTEGER] as const;
+  if (state !== 'ready') return [0, 0] as const;
+  if (task.state !== 'ready') return [task.state === 'idea' ? 3 : 1, 0] as const;
+  return [2, moved ? (moved.indexOf(task.key) + 1 || Number.MAX_SAFE_INTEGER) : 0] as const;
+}
 
-function arrange(tasks: Task[], patches: Record<string, Patch>) {
+function arrange(tasks: Task[], patches: Record<string, Patch>, moved: string[] | null) {
   const entries: Entry[] = tasks.map((task) => ({ task, state: patches[task.key]?.state ?? task.state }));
   return GROUPS.map(({ name, states }) => {
-    const here = entries.filter(({ state }) => states.includes(state)).sort((one, other) => turn(one) - turn(other));
+    const here = entries.filter(({ state }) => states.includes(state)).map((entry) => ({ entry, turn: turn(entry, moved) }))
+      .sort((one, other) => one.turn[0] - other.turn[0] || one.turn[1] - other.turn[1]).map(({ entry }) => entry);
     for (const { task, state, at } of Object.values(patches)) {
       if (state === 'leaving' && name === GROUPS[0]?.name && !tasks.some(({ key }) => key === task.key)) here.splice(at, 0, { task, state });
     }
@@ -61,18 +73,24 @@ export function Board({ bridge }: { bridge: Bridge }) {
   const [buttons, showButtons] = useState(first.buttons);
   const [where, setWhere] = useState<'idea' | 'list' | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  /** The order the user has just made, until the plugin has it. */
+  const [moved, setMoved] = useState<string[] | null>(null);
+  /** The task that is named by a link the pointer is on. */
+  const [hinted, setHinted] = useState<string | null>(null);
   const [presented, setPresented] = useState<{ key: string; at: number } | null>(null);
   const still = useStill(look);
   useLook(look);
 
-  const groups = useMemo(() => arrange(state.tasks, patches), [state.tasks, patches]);
+  const groups = useMemo(() => arrange(state.tasks, patches, moved), [state.tasks, patches, moved]);
   const rows = groups.flatMap((group) => group.entries).filter((entry) => entry.state !== 'leaving');
+  const ready = rows.filter((entry) => entry.state === 'ready').map(({ task }) => task.key);
+  const order = ready.join('\n');
   const changed = useRef(new Map<string, number>());
   const drafts = useDrafts(bridge);
 
   // The newest values for what is called later, by the plugin or after an answer.
-  const now = useRef({ state, groups, rows });
-  now.current = { state, groups, rows };
+  const now = useRef({ state, groups, rows, ready });
+  now.current = { state, groups, rows, ready };
 
   const choose = useCallback((key: string | null) => {
     setOpen(key);
@@ -164,6 +182,18 @@ export function Board({ bridge }: { bridge: Bridge }) {
     }
   }, [act, bridge, choose]);
 
+  const moves = useRef(0);
+  const move = useCallback((key: string, before: string | null) => {
+    const others = now.current.ready.filter((one) => one !== key);
+    const at = before === null ? others.length : others.indexOf(before);
+    setMoved(others.toSpliced(at, 0, key));
+    setNews(`Moved to place ${at + 1} of ${others.length + 1}`);
+    moves.current++;
+    // The plugin has said how it is now before it answers, unless another move is still on its way.
+    void act({ do: 'move', key, before }).then(() => { if (!--moves.current) setMoved(null); });
+  }, [act]);
+  const drag = useDrag(ready, still, move);
+
   const takeBack = useCallback(({ key, sent }: Task) => {
     const name = `reply ${key}`;
     const edits = (on: boolean) => setModes((all) => (on ? { ...all, [key]: 'reply' } : without(all, key)));
@@ -206,11 +236,23 @@ export function Board({ bridge }: { bridge: Bridge }) {
   useEffect(() => bridge.tell({ do: 'present', on: presenting }), [bridge, presenting]);
 
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, ...drafts }),
-    [state.places, state.tasks, state.auto, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, bridge, drafts],
+    () => ({ places: state.places, counts: count(state.tasks), named: new Set(state.tasks.flatMap(({ links }) => links?.map(({ number }) => number) ?? [])), placeOf: (key) => order.split('\n').indexOf(key) + 1, hint: setHinted, auto: state.auto, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, ...drafts }),
+    [state.places, state.tasks, order, state.auto, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, bridge, drafts],
   );
 
+  /** With Alt and an arrow the chosen task moves among the approved ones. */
+  const moveByKey = (event: KeyboardEvent<HTMLElement>) => {
+    const at = open === null ? -1 : ready.indexOf(open);
+    const to = at + (event.key === 'ArrowDown' ? 1 : -1);
+    if (at < 0 || (event.target as HTMLElement).closest('textarea, input')) return;
+    event.preventDefault();
+    if (!open || to < 0 || to >= ready.length) return;
+    flushSync(() => move(open, ready.toSpliced(at, 1)[to] ?? null));
+    titleButton(open)?.closest('.row')?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+  };
+
   const keys = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.defaultPrevented && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) return moveByKey(event);
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
     const target = event.target as HTMLElement;
     if (event.key === 'Escape') {
@@ -243,7 +285,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
   return (
     <BoardContext value={tools}>
       <main
-        className={`board ${still ? 'still' : ''} ${seen ? '' : 'unseen-page'}`} aria-label="Task board" onKeyDown={keys}
+        className={`board ${still ? 'still' : ''} ${seen ? '' : 'unseen-page'}`} aria-label="Task board" onKeyDown={keys} onPointerDown={drag}
         onFocus={(event) => setWhere(event.target.closest('.new') ? 'idea' : event.target.closest('.list') ? 'list' : null)}
         onBlur={(event) => { if (!event.relatedTarget) setWhere(null); }}
       >
@@ -254,9 +296,12 @@ export function Board({ bridge }: { bridge: Bridge }) {
         <div className="list">
           <Glide still={still}>
             {groups.flatMap(({ name, entries }) => [
-              <h2 key={name} data-glide={name}>{name} <span>{entries.filter((entry) => entry.state !== 'leaving').length || ''}</span></h2>,
+              <h2 key={name} data-glide={name}>
+                {name} <span>{entries.filter((entry) => entry.state !== 'leaving').length || ''}</span>
+                {name === 'Approved' && <Comparing state={state} again={() => bridge.ask({ do: 'compare' })} />}
+              </h2>,
               ...entries.map(({ task, state: shown }) => (
-                <Row key={task.key} task={task} state={shown} open={open === task.key && shown !== 'leaving'} trouble={troubles[task.key]} point={setHovered} />
+                <Row key={task.key} task={task} state={shown} open={open === task.key && shown !== 'leaving'} hinted={hinted === task.key} trouble={troubles[task.key]} point={setHovered} />
               )),
             ])}
           </Glide>
@@ -264,7 +309,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
         </div>
         <footer>
           {where === 'idea' ? <><Key name="Enter" does="adds it" /><Key name={`${CTRL} Enter`} does="approves it, too" /></> : (
-            <>{rows.length > 0 && <Key name="↑ ↓" does="choose" />}{chosen && <Key name="Enter" does={(chosen.state === 'ask' && !chosen.task.answerable ? ENTER.working : ENTER[chosen.state]) ?? ''} />}{where && <Key name="Esc" does="back" />}</>
+            <>{rows.length > 0 && <Key name="↑ ↓" does="choose" />}{chosen && <Key name="Enter" does={(chosen.state === 'ask' && !chosen.task.answerable ? ENTER.working : ENTER[chosen.state]) ?? ''} />}{chosen?.state === 'ready' && ready.length > 1 && <Key name={`${ALT} ↑ ↓`} does="moves" />}{where && chosen?.state !== 'ready' && <Key name="Esc" does="back" />}</>
           )}
           {state !== NOTHING && <span className="done">{state.done} done</span>}
         </footer>
@@ -285,6 +330,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
 
 /** As it is written on the keyboard; the page takes both everywhere. */
 const CTRL = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl';
+const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt';
 
 const Key = ({ name, does }: { name: string; does: string }) => <span className="key"><kbd>{name}</kbd> {does}</span>;
 
@@ -306,6 +352,15 @@ function Bar({ state, setAuto }: { state: BoardState; setAuto: (on: boolean) => 
       </span>
     </header>
   );
+}
+
+/** Says that Claude is looking for tasks that depend on each other, or why it could not. */
+function Comparing({ state, again }: { state: BoardState; again: () => void }) {
+  if (state.comparing) {
+    return <span className="comparing" role="status" {...tip('Which tasks depend on each other?', 'Claude reads the new ones and compares them with the others. Auto mode waits for that, 3 minutes at most.')}><i />Finding the order</span>;
+  }
+  if (!state.notCompared) return null;
+  return <button type="button" className="comparing" onClick={again} {...tip('Look again', `Claude could not find out which tasks depend on each other, so only your order counts. ${state.notCompared}`)}>Order not checked</button>;
 }
 
 function Composer({ bridge }: { bridge: Bridge }) {
