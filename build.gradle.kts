@@ -79,6 +79,17 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.2.0</h3>
+            <ul>
+              <li>New: agents show you their result as slides on the task board, with pictures, films and sounds, also from
+                  before the change. "How Agents Report…" in the tool window's menu lets each project say what a report has
+                  to show.</li>
+              <li>New: send tasks back while all agents are busy. They wait under "Sent back" and go out by themselves as soon
+                  as an agent is free, in your order and before new tasks. "Take back" lets you change your message.</li>
+              <li>Auto mode goes on after a restart or a crash of the IDE, and agents that were interrupted continue in their
+                  old session.</li>
+              <li>What the board remembers, such as approvals, is saved at once and no longer gets lost in a crash.</li>
+            </ul>
             <h3>1.1.0</h3>
             <ul>
               <li>New: auto mode for the task board. Switch it on at the top of the board, and approved tasks start by
