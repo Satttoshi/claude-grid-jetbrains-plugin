@@ -33,6 +33,16 @@ Working rule: after every change run `./gradlew buildPlugin test`, then ask the 
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<optional scope>): <description>`, with the description in the imperative mood and lower case, e.g. `fix(session): stop claude gracefully before reload`. Common types: `feat`, `fix`, `docs`, `test`, `refactor`, `build`, `ci`, `chore`. Mark breaking changes with `!` after the type/scope or a `BREAKING CHANGE:` footer.
 
+## Versions
+
+The version is `pluginVersion` in `gradle.properties` (`major.minor.patch`). What has changed since the last `chore(release)` commit decides which part goes up:
+
+- **Patch** (1.2.0 → 1.2.1): only fixes and other small changes, nothing new for the user.
+- **Minor** (1.2.1 → 1.3.0): at least one new feature. Fixes in the same release do not count extra.
+- **Major** (1.3.0 → 2.0.0): only when the user explicitly asks for it, never by your own judgment, not even for a breaking change.
+
+A bump also adds a section for the new version at the top of `changeNotes` in `build.gradle.kts`, written for users. Both go into one commit of their own, `chore(release): <version>`, after the commits with the changes.
+
 ## Build environment
 
 - Target: IntelliJ IDEA 2026.2.3 (build 262), `since-build` 262, no `until-build`.
