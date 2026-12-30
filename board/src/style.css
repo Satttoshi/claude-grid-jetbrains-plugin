@@ -164,7 +164,11 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 .form label { display: grid; gap: .3rem; color: var(--quiet); }
 .form :is(input, textarea) { color: var(--text); }
 .buttons, .choices { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.questions { display: grid; gap: .65rem; }
 .question { display: grid; gap: .55rem; }
+/* What is typed there is the answer, like a choice that is pressed. */
+.field:has(> [data-counts]) { background: color-mix(in srgb, var(--accent) 24%, var(--ground)); }
+textarea[data-counts] { border-color: var(--accent); }
 .choices .do { white-space: normal; text-align: start; }
 .choices.tall { display: grid; }
 .choices.tall .do { display: grid; padding: .5rem .8rem; }

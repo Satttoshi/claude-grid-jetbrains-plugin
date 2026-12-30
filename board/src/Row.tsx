@@ -310,62 +310,82 @@ function Editor({ task }: { task: Task }) {
 
 const RECOMMENDED = / \(recommended\)$/i;
 
-/** What an agent asks, with its choices. A single one is answered with one click. */
+/**
+ * What an agent asks, with its choices. A single one is answered with one click. What is typed counts as soon as it is there:
+ * instead of a choice, or besides those of a question that takes several.
+ */
 function Questions({ task, questions, children }: { task: Task; questions: Question[]; children: ReactNode }) {
-  const { act, writeDraft } = useBoard();
-  const [chosen, setChosen] = useState<Record<string, string[]>>({});
+  const { act, readDraft, writeDraft } = useBoard();
+  const draft = (at: number) => `answer ${task.key} ${at}`;
+  const all = useRef<HTMLDivElement>(null);
+  const [answers, setAnswers] = useState(() => questions.map((_, at): Answered => {
+    const text = readDraft(draft(at));
+    return { chosen: [], text, typed: !!text.trim() };
+  }));
   const [first] = questions;
   const atOnce = questions.length === 1 && first && !first.multiSelect;
-  const send = async (answers: Record<string, string[]>) => {
-    const all = questions.map(({ question }) => [question, (answers[question] ?? []).join(', ')] as const);
-    if (all.some(([, answer]) => !answer)) return;
-    if (await act({ do: 'answer', key: task.key, answers: Object.fromEntries(all) }, task.state === 'stuck' ? 'sent' : 'working')) questions.forEach((_, at) => writeDraft(`answer ${task.key} ${at}`, ''));
+  /** A choice stays in mind while something else is typed, and is back if that is deleted. */
+  const chosenAt = (at: number, { chosen, typed }: Answered) => (typed && !questions[at]?.multiSelect ? [] : chosen);
+  const answerAt = (at: number, answer: Answered) => [...chosenAt(at, answer), ...(answer.typed ? [answer.text.trim()] : [])].join(', ');
+  const change = (at: number, to: Partial<Answered>) => {
+    const next = answers.map((answer, index) => (index === at ? { ...answer, ...to } : answer));
+    setAnswers(next);
+    return next;
   };
-  const choose = ({ question, multiSelect }: Question, label: string) => {
-    const now = chosen[question] ?? [];
-    const next = { ...chosen, [question]: !multiSelect ? [label] : now.includes(label) ? now.filter((one) => one !== label) : [...now, label] };
-    setChosen(next);
+  const send = async (now = answers) => {
+    const missing = now.findIndex((answer, at) => !answerAt(at, answer));
+    if (missing >= 0) return all.current?.children[missing]?.querySelector<HTMLElement>('[data-choice]')?.focus();
+    const said = Object.fromEntries(questions.map(({ question }, at) => [question, answerAt(at, now[at]!)]));
+    if (await act({ do: 'answer', key: task.key, answers: said }, task.state === 'stuck' ? 'sent' : 'working')) questions.forEach((_, at) => writeDraft(draft(at), ''));
+  };
+  const choose = (at: number, label: string) => {
+    const { chosen } = answers[at]!;
+    if (questions[at]?.multiSelect) return change(at, { chosen: chosen.includes(label) ? chosen.filter((one) => one !== label) : [...chosen, label] });
+    const next = change(at, { chosen: [label], typed: false });
     if (atOnce) void send(next);
+  };
+  const type = (at: number, text: string) => {
+    writeDraft(draft(at), text);
+    change(at, { text, typed: !!text.trim() });
   };
   return (
     <>
-      {questions.map((question, at) => (
-        <div key={question.question} className="question" role="group" aria-label={question.question} onKeyDown={walk}>
-          <p><Rich text={question.question} /></p>
-          <div className={question.options.some((option) => option.description) ? 'choices tall' : 'choices'}>
-            {question.options.map(({ label, description }) => (
-              <Button
-                key={label} data-choice main={atOnce && RECOMMENDED.test(label)}
-                aria-pressed={atOnce ? undefined : (chosen[question.question] ?? []).includes(label)} onClick={() => choose(question, label)}
-              >
-                <span>{label.replace(RECOMMENDED, '')}</span>{description && <small>{description}</small>}
-              </Button>
-            ))}
-          </div>
-          <OwnAnswer name={`answer ${task.key} ${at}`} send={(text) => {
-            const next = { ...chosen, [question.question]: [text] };
-            setChosen(next);
-            void send(next);
-          }} />
-        </div>
-      ))}
+      <div className="questions" ref={all}>
+        {questions.map((question, at) => {
+          const answer = answers[at]!;
+          return (
+            <div key={question.question} className="question" role="group" aria-label={question.question} onKeyDown={walk}>
+              <p><Rich text={question.question} /></p>
+              <div className={question.options.some((option) => option.description) ? 'choices tall' : 'choices'}>
+                {question.options.map(({ label, description }) => (
+                  <Button
+                    key={label} data-choice main={atOnce && !answer.typed && RECOMMENDED.test(label)}
+                    aria-pressed={atOnce ? undefined : chosenAt(at, answer).includes(label)} onClick={() => choose(at, label)}
+                  >
+                    <span>{label.replace(RECOMMENDED, '')}</span>{description && <small>{description}</small>}
+                  </Button>
+                ))}
+              </div>
+              <Field
+                data-choice data-counts={answer.typed ? '' : undefined} aria-label={answer.typed ? 'Your own answer, chosen' : 'An answer of your own'}
+                placeholder="Or an answer of your own" value={answer.text} onChange={(event) => type(at, event.target.value)}
+                // Whoever has chosen something else since comes back to it.
+                onClick={() => { if (answer.text.trim()) change(at, { typed: true }); }} send={() => { if (answer.text.trim()) void send(change(at, { typed: true })); }}
+              />
+            </div>
+          );
+        })}
+      </div>
       <Buttons>
-        {!atOnce && <Button main disabled={questions.some(({ question }) => !chosen[question]?.length)} onClick={() => send(chosen)}>Send the answers</Button>}
+        {(!atOnce || answers[0]?.typed) && <Button main disabled={answers.some((answer, at) => !answerAt(at, answer))} onClick={() => send()}>{questions.length > 1 ? 'Send the answers' : 'Send the answer'}</Button>}
         {children}
       </Buttons>
     </>
   );
 }
 
-function OwnAnswer({ name, send }: { name: string; send: (text: string) => void }) {
-  const [text, setText] = useDraft(name);
-  return (
-    <Field
-      data-choice aria-label="An answer of your own" placeholder="Or an answer of your own" value={text}
-      onChange={(event) => setText(event.target.value)} send={() => text.trim() && send(text.trim())}
-    />
-  );
-}
+/** What somebody has answered so far. The text counts if it is `typed`, and not left behind for a choice. */
+interface Answered { chosen: string[]; text: string; typed: boolean }
 
 /** The arrows go through the choices before they leave the question. */
 function walk(event: KeyboardEvent<HTMLElement>) {
