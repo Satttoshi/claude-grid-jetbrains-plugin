@@ -61,12 +61,12 @@ The board needs no other switch. "Let Agents Control the Grid" is only about Cla
 A task goes through these steps, each with its next step as a button:
 
 1. **Ideas**: what you have written down. Nothing happens to it.
-2. **Approved**: "Start" gives it to an agent in a new pane, with its text, the note of its category and how to work and report. Tasks you have sent back wait here as well, at the top.
+2. **Approved**: "Start" gives it to an agent in a new pane, with its text, the note of its category and how to work and report. Tasks you have sent back wait here as well, at the top. The others are [in the order in which they are to start](#the-order-of-the-tasks).
 3. **Working**: a click on the task brings its pane to the front. "Stop" ends the agent; its files stay as they are.
 4. **Waits for you**: the agent is done, has a question or is stuck. Questions are answered on the board, or in the pane if you prefer. What Claude wants to be allowed to do is decided in its pane. Accept the result, or send it back with what is missing. That starts nothing yet.
 5. **Sent back**: the task is among the approved ones again, with your message, and so is a stuck one you have answered. "Start" sends the message, and the same session goes on. "Take back" puts your text into its field again.
 
-With **Auto mode**, the switch at the top of the board, approved tasks start by themselves as soon as an agent is free, in the order of the list and up to the same limit. What you have sent back goes on first, in the order in which you sent it. It is off until you switch it on, per project. After a restart of the IDE, or a crash, it goes on by itself: the tool window opens if there is something to do, and agents that were interrupted go on in their old session. Without auto mode they wait for you as stuck tasks. The agents share the files of the project, so set the limit to 1 if they should work one after the other. Each approval starts one agent: a task that you stop or put back waits until you start it yourself. If a task cannot be started or an error stops an agent, for example a usage limit, auto mode switches itself off and the board says why.
+With **Auto mode**, the switch at the top of the board, approved tasks start by themselves as soon as an agent is free, in [their order](#the-order-of-the-tasks) and up to the same limit. What you have sent back goes on first, in the order in which you sent it. It is off until you switch it on, per project. After a restart of the IDE, or a crash, it goes on by itself: the tool window opens if there is something to do, and agents that were interrupted go on in their old session. Without auto mode they wait for you as stuck tasks. The agents share the files of the project, so set the limit to 1 if they should work one after the other. Each approval starts one agent: a task that you stop or put back waits until you start it yourself. If a task cannot be started or an error stops an agent, for example a usage limit, auto mode switches itself off and the board says why.
 
 An accepted task moves to the archive and its pane is closed. While the board is not in sight, a notification tells you when something waits, and the icon of the tool window and the switch have a mark.
 
@@ -74,6 +74,7 @@ An accepted task moves to the archive and its pane is closed. While the board is
 | --- | --- |
 | `Up` / `Down` | Choose a task |
 | `Enter` | Do its next step: approve, start, answer, accept |
+| `Alt+Up` / `Alt+Down` | Move an approved task |
 | `Escape` | Go back to the pane you came from |
 
 Rest the pointer on a symbol to read what it means. The list of categories beside a new idea has an entry to add one, and a cross to remove one together with its tasks. The lines next to the cross open a note: what every agent should know that works on a task of this category, for example where its files are.
@@ -81,6 +82,19 @@ Rest the pointer on a symbol to read what it means. The list of categories besid
 A finished task can have buttons of your own next to "Send back": "+ Button" asks for a name and a prompt, for example "Submit" and `/submit`. The button then opens a field for anything you want to add, and sends both to the agent that worked on the task. Your buttons belong to the project but are kept on your computer only; the board never takes them from a file in the repository.
 
 Type `/` in any text field of the board to choose from the skills and commands Claude Code has in this project: those in `.claude/skills` and `.claude/commands`, from the project directory up to the root of the repository, and your own in `~/.claude`. The ones it knows are highlighted. Skills of plugins and of directories below the project are not suggested, but you can type them. Web addresses in tasks and reports open in your browser.
+
+### The order of the tasks
+
+You decide what is important, and Claude finds out what depends on what.
+
+- **Your order**: a task you approve goes to the end. Drag it to where you want it, or move it with `Alt+Up` and `Alt+Down`. The number in its circle is its place.
+- **"After #20"**: the task builds on another one, or that one decides something both of them change. The other task moves in front of it, and auto mode waits until it is reported as done. It does not wait for you to accept it. If the other one gets stuck or you send it back, the task waits, and those that do not need it go ahead.
+- **"Not together with #18"**: both change the same part of the same files, so auto mode does not let two agents work on them at the same time.
+- **You know better**: the cross removes such a link, and so does dragging a task in front of the one it needs. Claude does not find it again unless one of the two texts changes. "Start" always works, whatever a task waits for.
+
+Claude looks for links shortly after you have approved a task, if there are other open ones to compare it with. That is a short run without a pane, with the model Sonnet, that only reads the project; it does not count as an agent, but it uses a little of your Claude limit. Auto mode waits for it, 3 minutes at most. If it fails, the board says "Order not checked", and your order counts. To do without it, take the check mark off "Find Tasks That Depend on Each Other" in the ⋮ menu.
+
+The order and the links are kept on your computer only, like your approvals. The task list stays as it is.
 
 ### Slides: see and hear what you accept
 
