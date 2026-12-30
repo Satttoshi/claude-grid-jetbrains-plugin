@@ -1,6 +1,7 @@
 package dev.claudegrid.api
 
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.Disposable
@@ -18,13 +19,19 @@ import dev.claudegrid.session.ClaudeSessionManager.NoReopen
 import dev.claudegrid.session.BOARD_OWNER
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.EXTERNAL_OWNER
+import dev.claudegrid.session.ExhibitKind
 import dev.claudegrid.session.Outcome
 import dev.claudegrid.session.SessionReport
 import dev.claudegrid.session.SessionStatus
+import dev.claudegrid.session.SlideFiles
+import dev.claudegrid.session.SlideProblem
+import dev.claudegrid.session.Slides
 import dev.claudegrid.session.WorkerSpec
 import dev.claudegrid.state.SessionState
 import dev.claudegrid.ui.ClaudeGridToolWindowFactory
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -235,15 +242,36 @@ internal class GridApi(private val project: Project) : Disposable {
             "Report the result of your task to whoever started this session. Call it exactly once, as your last action.",
             """{"type":"object","properties":{
                 "outcome":{"type":"string","enum":["done","blocked","failed"],"description":"done: finished and verified. blocked: you need a decision, access or information. failed: you tried and it does not work."},
-                "summary":{"type":"string","description":"What you changed and how you verified it, or what is missing. The reader has not seen your work."}
+                "summary":{"type":"string","description":"What you changed and how you verified it, or what is missing. The reader has not seen your work."},
+                "slides":{"type":"array","maxItems":${SlideFiles.MAX_SLIDES},"description":"Only for a task of the task board: a presentation of the result, one thing per slide, that the user goes through before accepting it.","items":{"type":"object","properties":{
+                    "title":{"type":"string","description":"What this slide shows, as a short statement"},
+                    "text":{"type":"string","description":"At most a few short sentences. Bold, `code` and web links are shown as such, other Markdown is not."},
+                    "show":{"type":"array","maxItems":${SlideFiles.MAX_EXHIBITS},"description":"Files to look at or listen to. They are copied, so they may be temporary.","items":{"type":"object","properties":{
+                        "file":{"type":"string","description":"Absolute path. $SLIDE_FILES"},
+                        "before":{"type":"string","description":"The same as it was before your change. The user can then compare both; pictures best have the same size and view."},
+                        "caption":{"type":"string","description":"One line: what to look at or listen for"}
+                        },"required":["file"]}}
+                    },"required":["title"]}}
                 },"required":["outcome","summary"]}""",
             alwaysLoad = true,
         ) { caller, arguments ->
             val outcome = required(arguments, "outcome").let { value ->
                 Outcome.entries.find { it.name.lowercase() == value } ?: throw ToolException("outcome must be done, blocked or failed")
             }
-            manager.report(session(caller) ?: throw ToolException("This session is gone"), outcome, required(arguments, "summary"))
-            CompletableFuture.completedFuture(json { addProperty("reported", true) })
+            val summary = required(arguments, "summary")
+            val session = session(caller) ?: throw ToolException("This session is gone")
+            val slides = arguments.get("slides")?.takeUnless { it.isJsonNull || it.isJsonArray && it.asJsonArray.isEmpty }
+            if (slides == null) {
+                manager.report(session, outcome, summary)
+                return@GridTool CompletableFuture.completedFuture(json { addProperty("reported", true) })
+            }
+            if (session.owner != BOARD_OWNER) {
+                throw ToolException("Only a task of the task board can have slides. Report again without them and say in the summary what they show")
+            }
+            takeSlides(session, slides).thenApply {
+                manager.report(session, outcome, summary, it)
+                json { addProperty("reported", true) }
+            }
         },
         GridTool(
             GET_TASK,
@@ -255,6 +283,24 @@ internal class GridApi(private val project: Project) : Disposable {
             CompletableFuture.completedFuture(json { addProperty("task", Files.readString(file)) })
         },
     )
+
+    /** Copies the files of the slides, away from the EDT. Goes on there. */
+    private fun takeSlides(session: ClaudeSession, wanted: JsonElement): CompletableFuture<Slides> {
+        val taken = CompletableFuture<Slides>()
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val slides = runCatching { SlideFiles.take(wanted, Path.of(session.workDir), SlideFiles.placeOf(project)) }
+            ApplicationManager.getApplication().invokeLater({
+                slides.fold(taken::complete) { failure ->
+                    taken.completeExceptionally(when (failure) {
+                        is SlideProblem -> ToolException("Nothing was reported yet. Put this right and report again:\n${failure.message}")
+                        is IOException -> ToolException("Nothing was reported yet, because a file could not be copied: ${failure.message ?: failure.javaClass.simpleName}")
+                        else -> failure
+                    })
+                }
+            }, ModalityState.any(), project.disposed)
+        }
+        return taken
+    }
 
     private fun createSession(caller: Caller, arguments: JsonObject): CompletableFuture<JsonObject> {
         val title = required(arguments, "title").replace(Regex("\\s+"), " ").trim().take(MAX_TITLE)
@@ -480,6 +526,9 @@ internal class GridApi(private val project: Project) : Disposable {
 
         private const val PARALLEL_HELP = "parallel tells how many sessions started by agents or tools may be active at once " +
             "(limit; the user can change it at any time), how many are (active) and how many more could start (free)."
+
+        private val SLIDE_FILES = ExhibitKind.entries.joinToString("; ") { "a ${it.name.lowercase()}: ${it.endings.joinToString()}" }
+            .replaceFirstChar(Char::uppercase)
 
         private const val STATUS_HELP = "Status: starting (for more than a minute: probably waiting at a trust or login dialog), " +
             "working, needs_input (the user has to answer in the pane), idle (turn finished; see report), error (API error, see " +

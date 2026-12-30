@@ -140,12 +140,16 @@
         <action id="ClaudeGrid.EnableBoard" class="dev.claudegrid.actions.EnableBoardAction"
                 text="Task Board"
                 description="A board beside the panes: write down ideas, approve them, and follow the agents that work on them. The switch in the title bar shows it and switches it on; switched off here, it does not notify you either"/>
+        <action id="ClaudeGrid.EditReportGuide" class="dev.claudegrid.actions.EditReportGuideAction"
+                text="How Agents Report…"
+                description="Write down what the agents of the task board have to show you with a finished task in this project, such as screenshots, or sounds before and after. Opens a file in the project"/>
         <action id="ClaudeGrid.ToggleBoard" class="dev.claudegrid.actions.ToggleBoardAction"
                 text="Show or Hide Task Board" description="Go to the task board, or back to the panes">
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift B"/>
         </action>
         <group id="ClaudeGrid.AgentMenu">
             <reference ref="ClaudeGrid.EnableBoard"/>
+            <reference ref="ClaudeGrid.EditReportGuide"/>
             <separator/>
             <reference ref="ClaudeGrid.ToggleAgentControl"/>
             <reference ref="ClaudeGrid.ParallelLimit"/>

@@ -162,6 +162,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         if (restored) return
         restored = true
         pruneEmptyClosed()
+        sweepSlides()
         for (s in state.sessions.toList()) {
             val id = s.id ?: continue
             val name = s.name ?: nextDefaultName()
@@ -303,11 +304,38 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     private fun onEdt(action: () -> Unit) = ApplicationManager.getApplication().invokeLater(action, ModalityState.any(), project.disposed)
 
     /** Records what a worker says about its task; the session counts as finished once its turn ends. */
-    fun report(session: ClaudeSession, outcome: Outcome, summary: String) {
+    fun report(session: ClaudeSession, outcome: Outcome, summary: String, slides: Slides? = null) {
         if (session !in _sessions) return
-        session.report = SessionReport(outcome, summary, System.currentTimeMillis())
+        session.report = SessionReport(outcome, summary, System.currentTimeMillis(), slides)
         persistSessions()
         publisher.sessionUpdated(session)
+        if (slides != null) sweepSlides()
+    }
+
+    /** Nobody will look at the slides of this session any more; it may be open or closed. Its report stays. */
+    fun dropSlides(id: String) {
+        _sessions.find { it.id == id }?.let { session ->
+            session.report = session.report?.let { SessionReport(it.outcome, it.summary, it.at) }
+            persistSessions()
+        }
+        // A copy, because changes inside of an entry are not saved.
+        state.closed = state.closed.mapTo(mutableListOf()) { closed ->
+            if (closed.id == id) SessionState().also { it.copyFrom(closed); it.reportSlides = null } else closed
+        }
+    }
+
+    /** Deletes the files of slides that no report refers to any more: they were replaced, accepted, or their session is forgotten. */
+    private fun sweepSlides() {
+        val all = _sessions.mapNotNull { it.report?.slides } + (state.sessions + state.closed).mapNotNull { Slides.of(it.reportSlides) }
+        val inUse = all.mapTo(HashSet()) { it.folder }
+        val place = SlideFiles.placeOf(project)
+        ApplicationManager.getApplication().executeOnPooledThread {
+            try {
+                SlideFiles.sweep(place, inUse)
+            } catch (e: Exception) {
+                LOG.info("Cannot delete old slides", e)
+            }
+        }
     }
 
     /** Applies what Claude's hooks (or its title) say about the session. */
@@ -829,6 +857,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         it.outcome = report?.outcome?.name
         it.reportSummary = report?.summary
         it.reportedAt = report?.at ?: 0L
+        it.reportSlides = report?.slides?.toJson()
     }
 
     /** Takes over what was saved about a session, apart from its identity and whether it is minimized. */
@@ -865,7 +894,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         /** What a saved worker session reported, or null. */
         internal fun SessionState.toReport(): SessionReport? {
             val outcome = Outcome.entries.find { it.name == outcome } ?: return null
-            return SessionReport(outcome, reportSummary.orEmpty(), reportedAt)
+            return SessionReport(outcome, reportSummary.orEmpty(), reportedAt, Slides.of(reportSlides))
         }
 
         /**

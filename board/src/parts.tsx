@@ -24,6 +24,10 @@ export interface BoardTools {
   /** What Enter does with it. */
   step(task: Task, state: Shown): void;
   toggle(key: string): void;
+  /** Shows the slides of a task, from this one on. */
+  present(key: string, at: number): void;
+  /** They are shown right now, on top of everything. */
+  presenting: boolean;
   tell(tell: Tell): void;
   ask(ask: Ask): Promise<Answer>;
   readDraft(name: string): string;

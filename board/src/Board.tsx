@@ -3,7 +3,8 @@ import type { BoardState, Bridge, Look, OwnButton, Skill, Task, TaskAsk } from '
 import { Glide, LEAVE_TIME } from './Glide';
 import { Field } from './Field';
 import { BoardContext, Places, titleOf, useBoard, useDraft, type BoardTools, type Mode, type Shown } from './parts';
-import { Row } from './Row';
+import { HINTS, Reply, Row } from './Row';
+import { Slides } from './Slides';
 import { Tips, tip } from './Tips';
 
 const GROUPS: { name: string; states: Shown[] }[] = [
@@ -57,6 +58,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
   const [buttons, showButtons] = useState(first.buttons);
   const [where, setWhere] = useState<'idea' | 'list' | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  const [presented, setPresented] = useState<{ key: string; at: number } | null>(null);
   const still = useStill(look);
   useLook(look);
 
@@ -93,11 +95,13 @@ export function Board({ bridge }: { bridge: Bridge }) {
         return setState(message.state);
       }
       case 'chosen':
+        // They have gone to a pane, so they are done with the slides of another task.
+        setPresented((now) => (now?.key === message.key ? now : null));
         choose(message.key);
         titleButton(message.key)?.scrollIntoView({ block: 'nearest' });
         return;
       case 'focus': {
-        const target = (open && titleButton(open)) || document.querySelector<HTMLElement>('.title, .new textarea');
+        const target = document.querySelector<HTMLElement>('dialog[open]') || (open && titleButton(open)) || document.querySelector<HTMLElement>('.title, .new textarea');
         target?.focus();
       }
     }
@@ -174,9 +178,19 @@ export function Board({ bridge }: { bridge: Bridge }) {
 
   useEffect(() => bridge.tell({ do: 'still', on: still }), [bridge, still]);
 
+  const present = useCallback((key: string, at: number) => {
+    choose(key);
+    setPresented({ key, at });
+  }, [choose]);
+  // Whatever happens to the task, its slides are only there while it waits for the user.
+  const shown = rows.find(({ task, state }) => task.key === presented?.key && (state === 'check' || state === 'stuck') && task.slides?.length);
+  const presenting = !!shown;
+  useEffect(() => { if (presented && !presenting) setPresented(null); }, [presented, presenting]);
+  useEffect(() => bridge.tell({ do: 'present', on: presenting }), [bridge, presenting]);
+
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, tell: bridge.tell, ask: bridge.ask, ...drafts }),
-    [state.places, state.tasks, state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, bridge, drafts],
+    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, ...drafts }),
+    [state.places, state.tasks, state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, present, presenting, bridge, drafts],
   );
 
   const keys = (event: KeyboardEvent<HTMLElement>) => {
@@ -238,6 +252,14 @@ export function Board({ bridge }: { bridge: Bridge }) {
           {state !== NOTHING && <span className="done">{state.done} done</span>}
         </footer>
         <p className="unseen" aria-live="polite">{news}</p>
+        {presented && shown && (
+          <Slides
+            key={shown.task.key} task={shown.task} at={presented.at} go={(at) => setPresented({ ...presented, at })} seen={seen}
+            close={() => setPresented(null)} accept={shown.state === 'check' ? () => step(shown.task, shown.state) : undefined}
+          >
+            <Reply task={shown.task} hint={HINTS[shown.state === 'check' ? 'check' : 'stuck']} />
+          </Slides>
+        )}
         <Tips on={groups} />
       </main>
     </BoardContext>

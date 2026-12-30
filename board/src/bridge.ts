@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 3;
+export const VERSION = 4;
 
 /** `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. */
 export type TaskState = 'idea' | 'ready' | 'working' | 'ask' | 'check' | 'stuck';
@@ -10,6 +10,21 @@ export interface Question {
   question: string;
   options: { label: string; description?: string }[];
   multiSelect?: boolean;
+}
+
+/** Something to look at or listen to. `before` is the same as it was before the agent has changed it. */
+export interface Exhibit {
+  kind: 'picture' | 'sound' | 'film';
+  src: string;
+  before?: string;
+  caption?: string;
+}
+
+/** What an agent shows with its report. */
+export interface Slide {
+  title: string;
+  text?: string;
+  show: Exhibit[];
 }
 
 export interface Task {
@@ -25,6 +40,7 @@ export interface Task {
   text: string;
   /** What the agent has reported, or why it cannot go on. */
   said?: string;
+  slides?: Slide[];
   questions?: Question[];
   /** The questions can be answered here. Otherwise they are asked in its pane. */
   answerable?: boolean;
@@ -136,6 +152,8 @@ export type Tell =
   /** Back to the pane the user came from. */
   | { do: 'leave' }
   | { do: 'open'; key: string | null }
+  /** Slides are shown, and want the whole tool window for that; or no longer. */
+  | { do: 'present'; on: boolean }
   | { do: 'draft'; name: string; text: string }
   /** The user is about to name a skill, so they are read again. */
   | { do: 'skills' }

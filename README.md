@@ -13,7 +13,7 @@ A JetBrains IDE plugin that shows several [Claude Code](https://docs.claude.com/
 - Mark a session as done (check button in the pane header, or the dock chip's context menu) to see at a glance which sessions are resolved. The mark is kept across restarts, reloads and close/reopen.
 - Star a session as a favorite (star button in the pane header, or the dock chip's context menu) to make it stand out: the pane gets a highlighted header and border, and the star shows on the pane, its dock chip and its entry in the closed lists, and is kept like the done mark.
 - Let Claude or your own tools start sessions and follow their status through an MCP server, if you switch it on (see [below](#let-agents-and-tools-run-sessions-mcp)).
-- A task board beside the panes, if you want it (see [below](#task-board)): write down ideas, approve them, and agents work on them in the panes.
+- A task board beside the panes, if you want it (see [below](#task-board)): write down ideas, approve them, and agents work on them in the panes and show you the result as slides, with pictures and sounds before and after.
 - Reopen recently closed sessions, or resume any conversation through Claude's own picker.
 
 ## Requirements
@@ -81,6 +81,23 @@ A finished task can have buttons of your own next to "Send back": "+ Button" ask
 
 Type `/` in any text field of the board to choose from the skills and commands Claude Code has in this project: those in `.claude/skills` and `.claude/commands`, from the project directory up to the root of the repository, and your own in `~/.claude`. The ones it knows are highlighted. Skills of plugins and of directories below the project are not suggested, but you can type them. Web addresses in tasks and reports open in your browser.
 
+### Slides: see and hear what you accept
+
+If there is something to see or hear, the agent adds slides to its report: pictures, sketches, films and sounds, also from before the change. The open task shows them as a row of tiles. A click on one, or "Show the slides", opens them over the whole tool window, with "Send back" and "Accept" below.
+
+- Two pictures of the same shape lie on top of each other: drag the line between them to compare before and now. Others stand side by side.
+- Sounds have a player each, one for before and one for now. Only one plays at a time.
+
+| Key | On the slides |
+| --- | --- |
+| `Left` / `Right`, `Page Up` / `Page Down` | The slide before or after |
+| `Space` | Play or stop the first sound |
+| `Escape` | Back to the board |
+
+What a report has to show is different in every project, so you can write it down: **How Agents Report…** in the ⋮ menu opens `.claude-grid/report.md`, and makes it with a text to start from if it is not there yet. Every agent of the board gets this file with its task, and where it differs from what Claude Grid says about reports, the file counts. Good things to put there are what you want to see first, how to take a screenshot or record a sound in this project, and what an agent cannot judge itself.
+
+Pictures can be PNG, JPEG, WebP, GIF and SVG, sounds WAV, MP3, Ogg, Opus and FLAC, films WebM. The IDE's browser cannot play MP4 and AAC. Claude Grid shows copies of the files, which it keeps outside of the project, on your computer only, and deletes by itself some time after you have accepted the task or sent it back.
+
 ### The task list
 
 The tasks are a Markdown file in the project, `.claude-grid/TASKS.md`, with the archive `ARCHIVE.md` beside it. You can edit it by hand at any time, also while the board is open:
@@ -105,11 +122,12 @@ An approval only counts on the computer where you gave it. A task that is approv
 {
   "tasks": "docs/tasks.md",
   "instructions": "docs/for-agents.md",
+  "report": "docs/reports.md",
   "colours": { "dark": { "accent": "#aa3377" }, "light": { "accent": "#aa3377" } }
 }
 ```
 
-`instructions` is a Markdown file that every agent gets with its task (`.claude-grid/instructions.md` if nothing else is said). Both files have to be in the project. The colours are `panel`, `ground`, `line`, `text`, `quiet`, `accent`, `on-accent`, `link`, `good`, `bad` and `hover`; the others come from the theme, and text that could not be read is corrected.
+`instructions` is a Markdown file that every agent gets with its task (`.claude-grid/instructions.md` if nothing else is said), and `report` the one about [its report](#slides-see-and-hear-what-you-accept) (`.claude-grid/report.md`). All three files have to be in the project. The colours are `panel`, `ground`, `line`, `text`, `quiet`, `accent`, `on-accent`, `link`, `good`, `bad` and `hover`; the others come from the theme, and text that could not be read is corrected.
 
 The board needs the IDE's built-in browser (JCEF). Without it the grid works as before, and the board says why it is not there.
 

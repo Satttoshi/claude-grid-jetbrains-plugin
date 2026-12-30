@@ -6,6 +6,7 @@ import com.intellij.openapi.util.SystemInfo
 import com.intellij.testFramework.PlatformTestUtil
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.SessionStatus
+import dev.claudegrid.session.SlideFiles
 import org.jetbrains.ide.BuiltInServerManager
 import java.net.URI
 import java.net.http.HttpClient
@@ -88,6 +89,24 @@ class GridHttpTest : GridApiTestCase() {
         assertTrue(access.isExternalConnected)
         access.disconnectExternal()
         assertEquals(401, send("/mcp", token, list).statusCode())
+    }
+
+    fun `test the page of the board gets the files of slides, also a part of one`() {
+        val picture = Files.writeString(Files.createTempFile("claude-grid", ".png"), "0123456789")
+        val slides = SlideFiles.take(parse("""[{"title":"A","show":[{"file":"$picture"}]}]"""), picture.parent, SlideFiles.placeOf(project))
+        Files.delete(picture)
+        val path = "/slides/${slides.folder}/0.png"
+        send(path, null, "", method = "GET").let {
+            assertEquals(200 to "0123456789", it.statusCode() to it.body())
+            assertEquals("image/png" to "bytes", it.headers().firstValue("Content-Type").get() to it.headers().firstValue("Accept-Ranges").get())
+        }
+        send(path, null, "", "Range", "bytes=4-6", method = "GET").let { assertEquals(206 to "456", it.statusCode() to it.body()) }
+        assertEquals("not for web pages", 403, send(path, null, "", "Origin", "http://localhost:3000", method = "GET").statusCode())
+        assertEquals(405, send(path, null, "").statusCode())
+        for (elsewhere in listOf("/slides/${slides.folder}/1.png", "/slides/${slides.folder}", "/slides/${slides.folder}/..%2F..%2F..%2Fmcp.json", "/slides/..%2Fmcp.json")) {
+            assertEquals(elsewhere, 404, send(elsewhere, null, "", method = "GET").statusCode())
+        }
+        SlideFiles.sweep(SlideFiles.placeOf(project), emptySet(), System.currentTimeMillis() + 3_600_000)
     }
 
     /** Runs the real hook command in a shell, the way Claude Code would. */

@@ -40,6 +40,8 @@ class SessionState : BaseState() {
     var outcome by string()
     var reportSummary by string()
     var reportedAt by property(0L)
+    /** What it has shown with that, see [dev.claudegrid.session.Slides.toJson]. */
+    var reportSlides by string()
     /** Only for recently closed sessions: when it was closed and at which grid position (to reopen it there). */
     var closedAt by property(0L)
     var position by property(-1)

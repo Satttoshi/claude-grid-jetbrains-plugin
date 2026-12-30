@@ -45,6 +45,9 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
     private var boardInFront = false
     private var narrow = false
 
+    /** The board shows slides, which get the whole tool window. When they are closed, the panes are back. */
+    private var presenting = false
+
     /** Stands in the title bar of the tool window. */
     val switch = ViewSwitch({ !board.still }, ::show)
 
@@ -96,6 +99,7 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
     }
 
     fun show(view: GridView) {
+        presenting = false
         if (view != GridView.PANES) {
             // Where only one of them fits, the choice between them says nothing about a wider window.
             if (!narrow) board.alone = view == GridView.BOARD
@@ -108,6 +112,7 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
     }
 
     private fun showGrid() {
+        presenting = false
         boardInFront = false
         if (board.alone) board.shown = false
         arrange()
@@ -153,6 +158,13 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         if (hidden && !session.minimized) peeked = session
     }
 
+    private fun present(on: Boolean) {
+        if (presenting == on) return
+        presenting = on
+        arrange()
+        ActivityTracker.getInstance().inc()
+    }
+
     /** Back to the pane that had the focus last. If there is no pane: to the editor, or else to the empty grid. */
     private fun focusPane() {
         val target = grid.preferredFocusTarget()
@@ -174,17 +186,17 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         val wasNarrow = narrow
         narrow = tooNarrow()
         // Whoever is typing somewhere stays there when the window gets too small for both.
-        if (narrow && !wasNarrow) boardInFront = board.alone || boardInFront && !boardVisible || panel?.hasFocus == true
+        if (narrow && !wasNarrow) boardInFront = board.alone || presenting || boardInFront && !boardVisible || panel?.hasFocus == true
 
         val showBoard = board.enabled && board.shown && (!narrow || boardInFront)
         if (showBoard && panel == null) {
-            panel = BoardPanel(project, ::focusPane, ::showPane).also {
+            panel = BoardPanel(project, ::focusPane, ::showPane, ::present).also {
                 Disposer.register(this, it)
                 add(it)
             }
         }
         panel?.isVisible = showBoard
-        grid.isVisible = !(showBoard && (narrow || board.alone))
+        grid.isVisible = !(showBoard && (narrow || board.alone || presenting))
         divider.isVisible = showBoard && gridVisible
         if (board.enabled) {
             BoardTasks.getInstance(project)
@@ -216,6 +228,7 @@ class GridWithBoard(private val project: Project, private val grid: GridPanel) :
         val old = panel ?: return
         val focused = old.hasFocus
         panel = null
+        presenting = false
         remove(old)
         Disposer.dispose(old)
         if (focused) focusPane()

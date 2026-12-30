@@ -5,8 +5,9 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 
-/** A tool call that cannot be carried out; the message goes to the calling agent. */
+/** A tool call that cannot be carried out; the message goes to the calling agent. A tool that takes longer can fail with it later. */
 internal class ToolException(message: String) : Exception(message)
 
 /** The part of the Model Context Protocol the grid needs: stateless JSON-RPC requests that list and call tools. */
@@ -50,8 +51,13 @@ internal class McpServer(private val api: GridApi) {
         } catch (e: ToolException) {
             return done(id, text(e.message.orEmpty(), failed = true))
         }
-        return result.thenApply { value ->
-            result(id, text(value.toString(), failed = false).apply { add("structuredContent", value) })
+        return result.handle { value, failure ->
+            val cause = (failure as? CompletionException)?.cause ?: failure
+            when (cause) {
+                null -> result(id, text(value.toString(), failed = false).apply { add("structuredContent", value) })
+                is ToolException -> result(id, text(cause.message.orEmpty(), failed = true))
+                else -> throw CompletionException(cause)
+            }
         }
     }
 

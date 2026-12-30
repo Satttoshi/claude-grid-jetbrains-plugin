@@ -1,5 +1,6 @@
 package dev.claudegrid.board
 
+import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
@@ -57,6 +58,9 @@ class BoardManager(private val project: Project) {
 
     /** The user does not want anything to move. Known once the page has asked the system; until then nothing moves either. */
     var still = true
+
+    /** Opens a web address in the user's browser. Replaced in tests. */
+    internal var browse: (String) -> Unit = { BrowserUtil.browse(it) }
 
     /** In unscaled pixels. */
     var width: Int

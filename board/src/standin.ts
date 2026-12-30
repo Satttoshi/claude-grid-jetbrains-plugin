@@ -1,5 +1,5 @@
 // Stands in for the plugin: invented tasks, and agents that only pretend. For looking at the page in a normal browser.
-import type { Answer, Ask, BoardState, Bridge, FromPlugin, Look, Question, Skill, Task } from './bridge';
+import type { Answer, Ask, BoardState, Bridge, FromPlugin, Look, Question, Skill, Slide, Task } from './bridge';
 
 const DARK: Look = {
   dark: true, still: false, size: 13, font: 'Inter', mono: 'JetBrains Mono',
@@ -26,17 +26,53 @@ const SKILLS: Skill[] = [
   { name: 'tidy', means: 'Looks through the last change for what can be left out.', personal: true },
 ];
 
+/** A picture of the invented app. */
+const drawing = (inside: string, width = 1280, height = 800, ground = '#16324f') => `data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="sans-serif" fill="#fff"><rect width="100%" height="100%" fill="${ground}"/>${inside}</svg>`,
+)}`;
+const arrow = (turn: number, colour = '#ffd166') => `<g transform="translate(640 380) rotate(${turn})"><circle r="230" fill="none" stroke="#ffffff44" stroke-width="6"/><path d="M0-190L70 120 0 70-70 120z" fill="${colour}"/></g>`;
+
+/** A tone that fades, as a sound file. */
+function tone(pitch: number, seconds: number, loud: number) {
+  const rate = 8000;
+  const count = Math.round(rate * seconds);
+  const view = new DataView(new ArrayBuffer(44 + count));
+  const word = (at: number, text: string) => [...text].forEach((letter, index) => view.setUint8(at + index, letter.charCodeAt(0)));
+  word(0, 'RIFF'); view.setUint32(4, 36 + count, true); word(8, 'WAVEfmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate, true); view.setUint16(32, 1, true); view.setUint16(34, 8, true); word(36, 'data'); view.setUint32(40, count, true);
+  for (let at = 0; at < count; at++) view.setUint8(44 + at, 128 + 120 * loud * (1 - at / count) * Math.sin((2 * Math.PI * pitch * at) / rate));
+  return `data:audio/wav;base64,${btoa(Array.from(new Uint8Array(view.buffer), (byte) => String.fromCharCode(byte)).join(''))}`;
+}
+
+const slides = (): Slide[] => [
+  { title: 'The wind is an arrow now', text: 'It points where the wind goes. Before, you had to know what **WNW** means.', show: [
+    { kind: 'picture', src: drawing(`${arrow(68)}<text x="640" y="720" font-size="56" text-anchor="middle">23 km/h</text>`), before: drawing('<text x="640" y="430" font-size="150" text-anchor="middle">WNW</text><text x="640" y="720" font-size="56" text-anchor="middle">23 km/h</text>'), caption: 'The start page, at the same moment' }] },
+  { title: 'It turns the short way round', text: 'From north-west to north-east it goes over the north, never once around.', show: [
+    { kind: 'picture', src: drawing(`${arrow(-45, '#ffffff33')}${arrow(0, '#ffffff66')}${arrow(45)}`), caption: 'Three moments of the turn in one picture (a sketch)' }] },
+  { title: 'A gust sounds softer', text: 'The old sound was sharp and made people look for an error.', show: [
+    { kind: 'sound', src: tone(330, 1.4, 0.5), before: tone(990, 0.6, 1), caption: 'When a gust begins' }, { kind: 'sound', src: tone(220, 75, 0.4), caption: 'New: a quiet hum while it blows' }] },
+  { title: 'On the phone it is large, on the watch only the arrow', text: 'I left out the number on the watch because nobody could read it. Say so if you want it back.', show: [
+    { kind: 'picture', src: drawing(`<g transform="translate(-340 160)">${arrow(68)}</g><text x="300" y="980" font-size="60" text-anchor="middle">23 km/h</text>`, 600, 1200), caption: 'Phone' },
+    { kind: 'picture', src: drawing(`<g transform="translate(-340 -80)">${arrow(68)}</g>`, 600, 600, '#000'), caption: 'Watch' }] },
+  { title: 'Try it yourself', text: 'Open the app and pull down to load again. `npm run demo` changes the wind every two seconds.\n\nI could not check it on a real watch.', show: [] },
+];
+const choices = (): Slide[] => [
+  { title: 'Two ways to go on', text: 'With the password nothing changes at the gauge. With a reset it forgets the last year.', show: [
+    { kind: 'picture', src: drawing('<text x="640" y="430" font-size="110" text-anchor="middle">A: Password</text>'), caption: 'Sketch' }, { kind: 'picture', src: drawing('<text x="640" y="430" font-size="110" text-anchor="middle">B: Reset</text>', 1280, 800, '#4a2c40'), caption: 'Sketch' }] },
+  { title: 'What the gauge answers', show: [{ kind: 'picture', src: 'data:image/png,nothing', before: drawing('<text x="640" y="430" font-size="110" text-anchor="middle">Locked</text>') }] },
+];
+
 /** What happens to a task while an agent has it: after so many steps it asks, or it is done. */
 interface Script { steps: number; questions?: Question[]; said: string }
 
 const tasks = (): Omit<Task, 'seen'>[] => [
-  { key: 't31', number: 31, place: 'App', state: 'check', pane: true, text: 'Show the wind as an arrow that turns',
+  { key: 't31', number: 31, place: 'App', state: 'check', pane: true, text: 'Show the wind as an arrow that turns', slides: slides(),
     said: 'The arrow points where the wind goes and turns the short way round. The number stays below it.\n\nTo see it: open the app and pull down to load again. `npm run demo` changes the wind every two seconds.\n\nIt is in [pull request 12](https://example.org/weather/pull/12), and the page is at http://localhost:4173/wind.' },
   { key: 't34', number: 34, place: 'App', state: 'ask', answerable: true, pane: true, since: minutes(6), text: 'Warn before frost\nA short message on the phone, not a sound.',
     questions: [{ question: 'When should the warning come?', options: [
       { label: 'The evening before', description: 'At 18:00, if the night is forecast below 0 °C' },
       { label: 'When it gets cold', description: 'As soon as a sensor measures less than 3 °C' }] }] },
-  { key: 't29', number: 29, place: 'Sensors', state: 'stuck', pane: true, text: 'Read the old rain gauge',
+  { key: 't29', number: 29, place: 'Sensors', state: 'stuck', pane: true, text: 'Read the old rain gauge', slides: choices(),
     said: 'The gauge answers only with a password, and I found none in the project. I need it, or somebody who can reset the gauge.' },
   { key: 't35', number: 35, place: 'App', state: 'working', pane: true, since: minutes(3), text: 'Draw the week as one line\nToday is thicker than the other days.' },
   { key: 't36', number: 36, place: 'Website', state: 'ready', text: 'Round the temperature to half degrees\nThen /submit it. See https://example.org/rounding (only the first part).' },
@@ -77,7 +113,7 @@ export function standIn(): Bridge {
   const picture = (): BoardState => structuredClone({ ...state, agents: { active: busy(), limit: 3 } });
   const publish = () => ears.forEach((hear) => hear({ is: 'state', state: picture() }));
   const start = (task: Task) => {
-    Object.assign(task, { state: 'working', since: Date.now(), pane: true, said: undefined, questions: undefined });
+    Object.assign(task, { state: 'working', since: Date.now(), pane: true, said: undefined, slides: undefined, questions: undefined });
     steps.set(task.key, 0);
   };
 
@@ -120,7 +156,7 @@ export function standIn(): Bridge {
         start(task);
         return null;
       case 'accept': state.tasks = state.tasks.filter((one) => one !== task); state.done++; return null;
-      case 'back': Object.assign(task, { state: 'ready', held: 'An agent has begun with it before, so it waits until you start it.', said: undefined, questions: undefined, since: undefined, pane: false }); return null;
+      case 'back': Object.assign(task, { state: 'ready', held: 'An agent has begun with it before, so it waits until you start it.', said: undefined, slides: undefined, questions: undefined, since: undefined, pane: false }); return null;
       case 'reply':
       case 'answer':
         if (task.state !== 'ask' && busy() >= 3) return 'All 3 agents are busy. Send it when one of them is done.';

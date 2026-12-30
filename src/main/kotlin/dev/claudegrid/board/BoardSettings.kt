@@ -9,12 +9,13 @@ import java.nio.file.Path
 
 /**
  * What belongs to one project, from `.claude-grid/board.json`: where the task list is, a Markdown file with what every agent
- * is told, and colours. Nothing in it can start anything. The files have to be in the project, since the board writes there.
+ * is told, another one with what its reports have to be like, and colours. Nothing in it can start anything. The files have to be in the project, since the board writes there.
  */
 class BoardSettings(
     val settingsFile: Path,
     val tasks: Path,
     val instructions: Path,
+    val report: Path,
     private val colours: Map<Boolean, Map<String, Color>> = emptyMap(),
     /** What is wrong with the settings. Until it is put right, nothing is read or written. */
     val problem: String? = null,
@@ -28,7 +29,7 @@ class BoardSettings(
 
         fun read(root: Path): BoardSettings {
             val file = root.resolve(FILE)
-            val usual = BoardSettings(file, root.resolve("$FOLDER/TASKS.md"), root.resolve("$FOLDER/instructions.md"))
+            val usual = BoardSettings(file, root.resolve("$FOLDER/TASKS.md"), root.resolve("$FOLDER/instructions.md"), root.resolve("$FOLDER/report.md"))
             return try {
                 val json = try {
                     JsonParser.parseString(Files.readString(file)) as? JsonObject ?: throw BoardProblem("it is no JSON object")
@@ -39,10 +40,11 @@ class BoardSettings(
                     file,
                     inside(root, json.text("tasks")?.let(root::resolve) ?: usual.tasks),
                     inside(root, json.text("instructions")?.let(root::resolve) ?: usual.instructions),
+                    inside(root, json.text("report")?.let(root::resolve) ?: usual.report),
                     mapOf(true to json.colours("dark"), false to json.colours("light")),
                 )
             } catch (e: Exception) {
-                BoardSettings(file, usual.tasks, usual.instructions, problem = "$FILE cannot be used: ${e.message ?: e.javaClass.simpleName}.")
+                BoardSettings(file, usual.tasks, usual.instructions, usual.report, problem = "$FILE cannot be used: ${e.message ?: e.javaClass.simpleName}.")
             }
         }
 

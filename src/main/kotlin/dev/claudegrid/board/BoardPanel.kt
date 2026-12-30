@@ -4,7 +4,6 @@ import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import com.intellij.ide.BrowserUtil
 import com.intellij.ide.ui.LafManagerListener
 import com.intellij.ide.ui.UISettingsListener
 import com.intellij.openapi.Disposable
@@ -36,12 +35,13 @@ import javax.swing.Timer
 /**
  * The board: a web page in the IDE's browser, or one line that says why there is none. Creating it starts the browser, so
  * that is done when the board is seen for the first time. [leave] goes back to the pane the user came from, [showPane] brings
- * the pane of a task to the front, with the focus or without.
+ * the pane of a task to the front, with the focus or without. [present] makes room for the slides of a task, or gives it back.
  */
 class BoardPanel(
     private val project: Project,
     private val leave: () -> Unit,
     private val showPane: (ClaudeSession, Boolean) -> Unit,
+    private val present: (Boolean) -> Unit,
 ) : JPanel(BorderLayout()), Disposable {
     private val focusManager = IdeFocusManager.getInstance(project)
     private val manager = ClaudeSessionManager.getInstance(project)
@@ -147,9 +147,10 @@ class BoardPanel(
                 leftAt = System.currentTimeMillis()
                 leave()
             }
+            "present" -> present(message["on"]?.asBoolean == true)
             "skills" -> tellSkills()
             // Nothing but a web address: the text it stands in comes from an agent.
-            "browse" -> word("url")?.takeIf { WEB.matches(it) }?.let { BrowserUtil.browse(it) }
+            "browse" -> word("url")?.takeIf { WEB.matches(it) }?.let(board.browse)
             "still" -> board.still = message["on"]?.asBoolean != false
             "buttons" -> board.buttons = message["buttons"]?.asJsonArray?.map { GSON.fromJson(it, OwnButton::class.java) } ?: return
             "open" -> board.open = word("key")?.let(tasks::keyOf)

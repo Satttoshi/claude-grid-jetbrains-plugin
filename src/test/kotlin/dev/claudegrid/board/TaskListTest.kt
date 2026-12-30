@@ -197,14 +197,16 @@ class TaskListTest {
 
         Files.deleteIfExists(file)
         BoardSettings.read(root).let { assertEquals(".claude-grid/TASKS.md" to ".claude-grid/instructions.md", name(it.tasks) to name(it.instructions)) }
-        read("""{"tasks":"docs/tasks.md","instructions":"docs/agents.md","colours":{"dark":{"accent":"#112233"}}}""").let {
+        assertEquals(".claude-grid/report.md", name(BoardSettings.read(root).report))
+        read("""{"tasks":"docs/tasks.md","instructions":"docs/agents.md","report":"docs/reports.md","colours":{"dark":{"accent":"#112233"}}}""").let {
             assertNull(it.problem)
             assertEquals("docs/tasks.md" to "docs/agents.md", name(it.tasks) to name(it.instructions))
+            assertEquals("docs/reports.md", name(it.report))
             assertEquals(0x112233, it.colours(dark = true).getValue("accent").rgb and 0xffffff)
             assertTrue(it.colours(dark = false).isEmpty())
         }
         val outside = folder.root.toPath().resolve("other.md").toString().replace("\\", "/")
-        for (json in listOf("""{"tasks":"../other.md"}""", """{"tasks":"$outside"}""", """{"tasks":".git/hooks/pre-commit"}""", """{"tasks":7.5}""", "[", """{"colours":{"dark":{"accent":"red"}}}""")) {
+        for (json in listOf("""{"tasks":"../other.md"}""", """{"report":"../other.md"}""", """{"tasks":"$outside"}""", """{"tasks":".git/hooks/pre-commit"}""", """{"tasks":7.5}""", "[", """{"colours":{"dark":{"accent":"red"}}}""")) {
             assertTrue(json, read(json).problem != null)
         }
     }

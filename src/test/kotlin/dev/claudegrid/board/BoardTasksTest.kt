@@ -10,12 +10,15 @@ import com.intellij.testFramework.PlatformTestUtil
 import dev.claudegrid.api.Caller
 import dev.claudegrid.api.GridApi
 import dev.claudegrid.api.GridApiTestCase
+import dev.claudegrid.api.GridHttpHandler
 import dev.claudegrid.api.string
 import dev.claudegrid.session.BOARD_OWNER
 import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.SessionStatus
+import dev.claudegrid.session.SlideFiles
+import dev.claudegrid.session.Slides
 import dev.claudegrid.state.ClaudeGridState
 import java.nio.file.Files
 import java.nio.file.Path
@@ -512,6 +515,122 @@ class BoardTasksTest : GridApiTestCase() {
         Files.writeString(root.resolve(BoardSettings.FILE), """{"instructions":"agents.md"}""")
         Files.writeString(root.resolve("agents.md"), "Leave the gnomes alone.")
         assertTrue("Leave the gnomes alone." in promptOf(start("Water")))
+    }
+
+    fun `test what the project wants of its reports goes into every prompt, and a message says where it is`() {
+        val guide = ReportGuide.fileIn(root)
+        assertEquals(root.resolve(".claude-grid/report.md"), guide)
+        Files.writeString(guide, "Show me the roses from the gate.")
+        assertEquals("what is there already is left alone", "Show me the roses from the gate.", Files.readString(ReportGuide.fileIn(root)))
+        val agent = start("Water")
+        val prompt = promptOf(agent)
+        assertTrue(prompt.endsWith("it counts:\n\nShow me the roses from the gate."))
+        assertTrue("`slides` of report_result" in prompt)
+        report(agent)
+        does("reply", "Water", ""","message":"The tulips, too" """)
+        val sent = terminals.last().prompts.last()
+        assertTrue(sent, sent.startsWith("The tulips, too") && ".claude-grid/report.md" in sent)
+    }
+
+    // --- Slides ---
+
+    private fun file(name: String, content: String = name): Path =
+        Files.writeString(Files.createDirectories(root.resolve("out")).resolve(name), content)
+
+    /** Reports with [slides], in JSON. Returns why that was refused. */
+    private fun show(agent: ClaudeSession, slides: String): String? {
+        val answer = callLater(Caller.Pane(agent.id), GridApi.REPORT_RESULT, """{"outcome":"done","summary":"They are wet.","slides":$slides}""")
+        PlatformTestUtil.waitWithEventsDispatching("no answer", { answer.isDone }, 20)
+        val result = answer.get()!!.getAsJsonObject("result")
+        if (result["isError"].asBoolean) return result.getAsJsonArray("content")[0].asJsonObject.string("text")
+        hook(agent, "Stop")
+        settle()
+        return null
+    }
+
+    private fun kept(address: String?): Path? = SlideFiles.find(address!!.substringAfter(GridHttpHandler.PREFIX + GridHttpHandler.SLIDES))
+
+    fun `test an agent shows its result, with copies of the files`() {
+        val agent = start("Water")
+        val now = file("roses.png", "wet")
+        val before = file("old.png", "dry")
+        assertNull(show(agent, """[
+            {"title":"Wet roses","text":"From the gate.","show":[{"file":"$now","before":"$before","caption":"In the evening"}]},
+            {"title":"How it drips","show":[{"file":"${file("drop.OPUS")}"},{"file":"$now"}]},
+            {"title":"Try it"}]"""))
+        val task = shown("Water")
+        assertEquals("check" to "They are wet.", task.string("state") to task.string("said"))
+        val slides = task.getAsJsonArray("slides").map { it.asJsonObject }
+        assertEquals(listOf("Wet roses", "How it drips", "Try it"), slides.map { it.string("title") })
+        assertEquals(listOf("From the gate.", null, null), slides.map { it.string("text") })
+        val picture = slides[0].getAsJsonArray("show").single().asJsonObject
+        assertEquals("picture" to "In the evening", picture.string("kind") to picture.string("caption"))
+        val sound = slides[1].getAsJsonArray("show")[0].asJsonObject
+        assertEquals("sound", sound.string("kind"))
+        assertTrue("the web server knows no .opus", sound.string("src")!!.endsWith(".ogg"))
+        assertNotNull(kept(sound.string("src")))
+        assertEquals("one copy is enough", picture.string("src"), slides[1].getAsJsonArray("show")[1].asJsonObject.string("src"))
+
+        Files.writeString(now, "changed later")
+        Files.delete(before)
+        assertEquals("wet" to "dry", Files.readString(kept(picture.string("src"))!!) to Files.readString(kept(picture.string("before"))!!))
+
+        val saved = agent.report!!.slides!!
+        assertEquals("they survive a restart of the IDE", saved, Slides.of(saved.toJson()))
+        manager.close(agent)
+        settle()
+        assertEquals("and the end of the session", 3, shown("Water").getAsJsonArray("slides").size())
+        does("accept", "Water")
+        assertNull("nobody will look at them again", manager.closedSessions.first().reportSlides)
+        assertEquals("They are wet.", manager.closedSessions.first().reportSummary)
+    }
+
+    fun `test it is saved that slides are not needed any more`() {
+        val agent = start("Water")
+        assertNull(show(agent, """[{"title":"A","show":[{"file":"${file("a.png")}"}]}]"""))
+        manager.close(agent)
+        val state = ClaudeGridState.getInstance(project)
+        val before = state.stateModificationCount
+        manager.dropSlides(agent.id)
+        assertNull(manager.closedSessions.single().reportSlides)
+        assertTrue(state.stateModificationCount > before)
+    }
+
+    fun `test slides that cannot be shown are refused all at once, and nothing is reported`() {
+        val agent = start("Water")
+        val refusal = show(agent, """[
+            {"title":"A","show":[{"file":"${file("film.mp4")}"},{"file":"gone.png"},{"file":"${file("empty.png", "")}"},{"file":"${file("a.png")}","before":"${file("a.wav")}"},{"caption":"x"}]},
+            {"text":"${"long ".repeat(400)}"},
+            {"title":"C","show":"a.png"}]""")!!
+        for (part in listOf(
+            "slides[0].show[0].file", "ffmpeg -i in.mp4", "slides[0].show[1].file: there is no file", "empty.png is empty", "slides[0].show[3]: file and before have to be of the same kind",
+            "slides[0].show[4] needs a file", "slides[1] needs a title", "slides[1].text has 1999 characters", "slides[2].show has to be a list",
+        )) assertTrue("$part in $refusal", part in refusal)
+        assertNull(agent.report)
+        assertEquals("working", state("Water"))
+        assertTrue("slides has to be a list" in show(agent, "7")!!)
+        assertNull("a report without them is fine", show(agent, "[]"))
+        assertNull(shown("Water")["slides"])
+    }
+
+    fun `test only the board has a place for slides`() {
+        manager.agentControl = true
+        val worker = createWorker()
+        assertTrue("without them" in failure(Caller.Pane(worker.id), GridApi.REPORT_RESULT, """{"outcome":"done","summary":"s","slides":[{"title":"A"}]}"""))
+        assertNull(worker.report)
+    }
+
+    fun `test files of slides that nobody needs are deleted`() {
+        val place = SlideFiles.placeOf(project)
+        val (used, unused) = List(2) { SlideFiles.take(JsonParser.parseString("""[{"title":"A","show":[{"file":"${file("a.png")}"}]}]"""), root, place).folder }
+        fun there(folder: String) = SlideFiles.find("$folder/0.png") != null
+        SlideFiles.sweep(place, setOf(used))
+        assertTrue("it may be about to be reported", there(unused))
+        SlideFiles.sweep(place, setOf(used), System.currentTimeMillis() + 3_600_000)
+        assertTrue(there(used))
+        assertFalse(there(unused))
+        for (elsewhere in listOf("../hook-settings.json", "$used/../../../mcp.json", used, "$used/", "/$used/0.png")) assertNull(elsewhere, SlideFiles.find(elsewhere))
+        SlideFiles.sweep(place, emptySet(), System.currentTimeMillis() + 3_600_000)
     }
 
     fun `test settings that cannot be used change nothing and are explained`() {

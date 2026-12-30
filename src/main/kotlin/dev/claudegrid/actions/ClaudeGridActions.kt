@@ -13,6 +13,9 @@ import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.ui.Messages
@@ -27,6 +30,7 @@ import com.intellij.icons.AllIcons
 import dev.claudegrid.api.GridApiAccess
 import dev.claudegrid.board.BoardManager
 import dev.claudegrid.board.BoardPanel
+import dev.claudegrid.board.ReportGuide
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.state.ClaudeGridState
@@ -36,6 +40,8 @@ import dev.claudegrid.ui.GridWithBoard
 import dev.claudegrid.ui.SessionPane
 import com.intellij.util.ui.EmptyIcon
 import java.awt.datatransfer.StringSelection
+import java.io.IOException
+import java.nio.file.Path
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -511,6 +517,29 @@ class EnableBoardAction : DumbAwareToggleAction() {
         val project = e.project ?: return
         BoardManager.getInstance(project).enabled = state
         if (state) ClaudeGridToolWindowFactory.host(project)?.showBoard(focus = false)
+    }
+}
+
+/** Opens what this project wants the reports of its agents to be like. The first time there is a text to start from. */
+class EditReportGuideAction : DumbAwareAction() {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabled = e.project?.let { BoardManager.getInstance(it).enabled } == true
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val project = e.project ?: return
+        val root = Path.of(project.basePath ?: return)
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val file = try {
+                val path = ReportGuide.fileIn(root)
+                LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)
+            } catch (e: IOException) {
+                return@executeOnPooledThread NotificationGroupManager.getInstance().getNotificationGroup("Claude Grid Board")
+                    .createNotification("The file could not be made", e.message ?: e.javaClass.simpleName, NotificationType.ERROR).notify(project)
+            }
+            ApplicationManager.getApplication().invokeLater({ file?.let { OpenFileDescriptor(project, it).navigate(true) } }, project.disposed)
+        }
     }
 }
 

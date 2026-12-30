@@ -8,6 +8,8 @@ internal object BoardPrompts {
         val note: String = "",
         /** What the project tells every agent. */
         val instructions: String = "",
+        /** What the project wants its reports to be like. */
+        val report: String = "",
         /** The other tasks an agent is working on right now. */
         val meanwhile: List<ListedTask> = emptyList(),
     )
@@ -28,6 +30,7 @@ internal object BoardPrompts {
         - The instructions of the project (CLAUDE.md) apply.
         - Nobody reads along. Decide small things yourself and mention them in your report.
         - If a decision is the user's and you cannot go on without it, ask with your question tool: the user gets it on the board. Give choices and say which one you recommend.
+        - If the task changes something that can be seen or heard, keep how it was before you change it (a picture, a copy of the sound), outside of the project or where it is ignored. Your report can show both.
         - Check your work the way the project does it, and look at the result yourself before you call it done.
         - Commit only if the project's instructions say so, and then only your own changes.
         - Do not change the task list or its archive. The board does that.
@@ -39,17 +42,29 @@ internal object BoardPrompts {
         When you are done or cannot go on, report with the tool report_result. The user reads your summary on the board, in a narrow column, and has not seen your work.
         Write a few short sentences to them: first what is different now, then how to see or try it (what to open, run or click). After that only what they have to know: what you could not check, what you decided for them, your commits.
         No numbers, no headings, nothing about how you worked, and nothing about what there was none of.
+
+        If there is something to see or hear, show it as well: the `slides` of report_result are a presentation that the user goes through before they accept your work.
+        - The first slide has the result where it is seen or heard best. Then one thing per slide, few words, the picture or the sound does the talking.
+        - Where something has changed, give `before` too: same view, same size, same moment. A sound that was committed can be taken from git.
+        - Show the real thing, as it is after your last change. Look at every picture before you hand it in. What you cannot hear or see yourself, say so.
+        - A sketch (SVG) is good for what no picture can show: a sequence, a layout, choices you want a decision about. Its caption says that it is a sketch.
+        - Leave the slides out if there would only be text on them.
         """.trimIndent(),
+        around.report.ifBlank { null }?.let { "What this project wants its reports to be like. Where it differs from the lines above, it counts:\n\n$it" },
     )
 
-    /** For the session that has worked on the task before and is still there. */
-    fun message(message: String): String = if (message.startsWith("/")) message else "$message\n\n$AGAIN"
+    /**
+     * For the session that has worked on the task before and is still there. [report] is the file with what the project wants its
+     * reports to be like, if there is one.
+     */
+    fun message(message: String, report: String? = null): String = if (message.startsWith("/")) message else "$message\n\n${again(report)}"
 
     /** For a session that was closed and knows its conversation. */
-    fun reopened(message: String): String = if (message.startsWith("/")) message else
-        "This session was closed and is open again. Files may have changed since. The user has read your last report and says:\n\n$message\n\n$AGAIN"
+    fun reopened(message: String, report: String? = null): String = if (message.startsWith("/")) message else
+        "This session was closed and is open again. Files may have changed since. The user has read your last report and says:\n\n$message\n\n${again(report)}"
 
-    private const val AGAIN = "When that is done, report again with report_result."
+    private fun again(report: String?) = "When that is done, report again with report_result. If there is something to see or hear, give it slides " +
+        "that show how it is now; the old ones are gone." + report?.let { " What this project wants its reports to be like is in $it." }.orEmpty()
 
     /** The name of the pane. */
     fun title(task: ListedTask): String = "#${task.number} ${task.title.replace(Regex("[`*]"), "")}".let { if (it.length > MAX_TITLE) it.take(MAX_TITLE - 1).trimEnd() + "…" else it }

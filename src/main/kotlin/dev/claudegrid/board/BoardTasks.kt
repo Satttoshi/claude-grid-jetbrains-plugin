@@ -18,6 +18,8 @@ import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.ManagingFS
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.util.concurrency.AppExecutorUtil
+import dev.claudegrid.api.GridApiAccess
+import dev.claudegrid.api.GridHttpHandler
 import dev.claudegrid.api.string
 import dev.claudegrid.session.BOARD_OWNER
 import dev.claudegrid.session.ClaudeGridListener
@@ -27,6 +29,7 @@ import dev.claudegrid.session.ClaudeSessionManager.Companion.toReport
 import dev.claudegrid.session.Outcome
 import dev.claudegrid.session.SessionReport
 import dev.claudegrid.session.SessionStatus
+import dev.claudegrid.session.Slides
 import dev.claudegrid.session.WorkerSpec
 import dev.claudegrid.state.BoardTaskState
 import dev.claudegrid.state.ClaudeGridState
@@ -480,6 +483,7 @@ class BoardTasks(private val project: Project) : Disposable {
                 }
                 onEdt {
                     letGo(task, evenIfBusy = false)
+                    remembered(task)?.session?.let(manager::dropSlides)
                     forget(task)
                 }
             }
@@ -561,11 +565,18 @@ class BoardTasks(private val project: Project) : Disposable {
     private fun startAgent(task: ListedTask, before: ListedTask, said: String? = null) = orBack(before, task) {
         val now = checkNotNull(known)
         val list = now.list
-        val instructions = try { Files.readString(now.settings.instructions) } catch (_: NoSuchFileException) { "" }
-        if (instructions.length > MAX_TEXT) throw BoardProblem("${now.settings.instructions.fileName} is too long to go into every prompt.")
+        val instructions = textFor(now.settings.instructions)
+        val report = textFor(now.settings.report)
         val meanwhile = onEdt { list.tasks.filter { it.key != task.key && it.number != null && shown(it) in setOf(Shown.WORKING, Shown.ASK) } }
-        val prompt = BoardPrompts.start(task, BoardPrompts.Around(list.place(task.place)?.note.orEmpty(), instructions, meanwhile), said)
+        val prompt = BoardPrompts.start(task, BoardPrompts.Around(list.place(task.place)?.note.orEmpty(), instructions, report, meanwhile), said)
         onEdt { link(task, manager.createWorker(WorkerSpec(BOARD_OWNER, BoardPrompts.title(task), prompt))) }
+    }
+
+    /** What the project has written in [file] for every prompt; empty if there is no such file. */
+    private fun textFor(file: Path): String {
+        val text = try { Files.readString(file) } catch (_: NoSuchFileException) { "" }
+        if (text.length > MAX_TEXT) throw BoardProblem("${file.fileName} is too long to go into every prompt.")
+        return text
     }
 
     private fun link(task: ListedTask, session: ClaudeSession) = remember(task) {
@@ -617,21 +628,23 @@ class BoardTasks(private val project: Project) : Disposable {
             list.replace(task, sent)
         }
         val said = onEdt { agentOf(before)?.report?.summary }
-        val taken = orBack(before, sent) { onEdt { send(sent, message) } }
+        // The agent may have forgotten how the project wants its reports by now.
+        val report = checkNotNull(known).settings.report.takeIf { Files.isRegularFile(it) }?.let { FileUtil.toSystemIndependentName(root?.relativize(it).toString()) }
+        val taken = orBack(before, sent) { onEdt { send(sent, message, report) } }
         if (!taken) startAgent(sent.copy(notes = sent.notes.dropLast(1) + "${today()}, sent back: $message"), before, said)
     }
 
     /** Gives [message] to the session that knows the task, also after it was closed. False if there is none that can take it. */
-    private fun send(task: ListedTask, message: String): Boolean {
+    private fun send(task: ListedTask, message: String, report: String?): Boolean {
         val id = remembered(task)?.session ?: return false
         sessionOf(task)?.let { session ->
-            if (manager.sendPrompt(session, BoardPrompts.message(message))) return true.also { link(task, session) }
+            if (manager.sendPrompt(session, BoardPrompts.message(message, report))) return true.also { link(task, session) }
             // Its pane is there, but Claude is not: it was ended there, or the IDE was restarted.
             manager.close(session, focusNext = false, notify = false)
         }
         val closed = manager.closedSessions.find { it.id == id } ?: return false
         if (manager.whyNotReopen(closed) != null) return false
-        link(task, manager.reopenAsWorker(id, BOARD_OWNER, BoardPrompts.reopened(message)) ?: return false)
+        link(task, manager.reopenAsWorker(id, BOARD_OWNER, BoardPrompts.reopened(message, report)) ?: return false)
         return true
     }
 
@@ -713,8 +726,27 @@ class BoardTasks(private val project: Project) : Disposable {
                     addProperty("answerable", session?.heldQuestion != null)
                 }
             }
-            Shown.CHECK, Shown.STUCK -> addProperty("said", said(task, shown, agent))
+            Shown.CHECK, Shown.STUCK -> {
+                addProperty("said", said(task, shown, agent))
+                agent?.report?.slides?.let { add("slides", picture(it)) }
+            }
         }
+    }
+
+    private fun picture(slides: Slides) = JsonArray().apply {
+        fun address(file: String) = "${GridApiAccess.baseUrl()}${GridHttpHandler.SLIDES}${slides.folder}/$file"
+        for (slide in slides.slides) add(JsonObject().apply {
+            addProperty("title", slide.title)
+            slide.text?.let { addProperty("text", it) }
+            add("show", JsonArray().apply {
+                for (exhibit in slide.show) add(JsonObject().apply {
+                    addProperty("kind", exhibit.kind.name.lowercase())
+                    addProperty("src", address(exhibit.file))
+                    exhibit.before?.let { addProperty("before", address(it)) }
+                    exhibit.caption?.let { addProperty("caption", it) }
+                })
+            })
+        })
     }
 
     private fun said(task: ListedTask, shown: Shown, agent: Agent?): String? {

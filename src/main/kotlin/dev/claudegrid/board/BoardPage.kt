@@ -2,6 +2,7 @@ package dev.claudegrid.board
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import dev.claudegrid.api.GridHttpHandler
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
@@ -9,12 +10,16 @@ import java.util.Base64
 /** The page of the board (board/, built into one file) and the words it exchanges with the plugin (board/src/bridge.ts). */
 object BoardPage {
     /** Goes up with every change of what page and plugin say to each other; both sides check it. */
-    const val VERSION = 3
+    const val VERSION = 4
 
     private const val PLACE = "<!--claude-grid-->"
 
-    /** Whatever gets into the page, it cannot load or send anything. */
-    private const val POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:"
+    /** The slides of the agents, from the IDE's own web server. Its port may not be known yet when the page is made. */
+    private const val SLIDES = "http://127.0.0.1:*${GridHttpHandler.PREFIX}${GridHttpHandler.SLIDES}"
+
+    /** Whatever gets into the page, it cannot send anything, nor load more than the slides. */
+    private const val POLICY =
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src $SLIDES; media-src $SLIDES"
 
     /** The page with what it has to know before it draws anything. [send] is the JavaScript that sends `message` to the plugin. */
     fun html(first: JsonObject, send: String): String {

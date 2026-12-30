@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { OwnButton, Question, Task } from './bridge';
 import { Field } from './Field';
 import { Button, Buttons, Glyph, PlaceName, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
+import { Tiles } from './Slides';
 import { tip } from './Tips';
 
 const NAMES: Record<Shown, string> = {
@@ -17,6 +18,9 @@ const MEANS: Record<Shown, string> = {
   leaving: 'It is done.',
 };
 const STEPS: Partial<Record<Shown, string>> = { idea: 'Approve', ready: 'Start', check: 'Accept', ask: 'Answer', stuck: 'Answer' };
+
+/** For a message to the agent. */
+export const HINTS = { check: 'What is wrong or missing?', stuck: 'Your answer, or what to try next' };
 
 export function Row({ task, state, open, trouble, point }: {
   task: Task; state: Shown; open: boolean; trouble: string | undefined; point: (key: string | null) => void;
@@ -54,8 +58,10 @@ export function Row({ task, state, open, trouble, point }: {
 }
 
 function Body({ task, state }: { task: Task; state: Shown }) {
-  const { act, auto, buttons, mode, places, setMode, tell } = useBoard();
+  const { act, auto, buttons, places, present, presenting, setMode, tell, ...board } = useBoard();
   const { key } = task;
+  // On top of the slides is the same field, and a text can only be written in one place.
+  const mode = presenting ? null : board.mode;
   const more = restOf(task.text);
   const pressed = buttons.find(({ id }) => mode === `own:${id}`);
   const show = task.pane && <Button onClick={() => tell({ do: 'show', key, focus: true })}>Go to its pane</Button>;
@@ -102,10 +108,12 @@ function Body({ task, state }: { task: Task; state: Shown }) {
       {(state === 'check' || state === 'leaving') && (
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
-          {mode === 'reply' ? <Reply task={task} hint="What is wrong or missing?" />
+          <Tiles task={task} />
+          {mode === 'reply' ? <Reply task={task} hint={HINTS.check} />
             : pressed ? <Reply key={pressed.id} task={task} button={pressed} hint="Anything to add? Enter sends it" />
               : mode?.startsWith('set:') ? <ButtonForm key={mode} id={mode.slice(4)} /> : (
                 <Buttons>
+                  {task.slides && <Button onClick={() => present(key, 0)}>Show the slides</Button>}
                   <Button onClick={() => setMode('reply')}>Send back</Button>
                   {buttons.map(({ id, name, prompt }) => <Button key={id} onClick={() => setMode(`own:${id}`)} {...tip(name, prompt)}>{name}</Button>)}
                   {show}
@@ -117,10 +125,13 @@ function Body({ task, state }: { task: Task; state: Shown }) {
       {state === 'stuck' && (
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
-          <Reply task={task} hint="Your answer, or what to try next">
-            <Button onClick={() => act({ do: 'back', key }, 'ready')}>Put back</Button>
-            {show}
-          </Reply>
+          <Tiles task={task} />
+          {!presenting && (
+            <Reply task={task} hint={HINTS.stuck}>
+              <Button onClick={() => act({ do: 'back', key }, 'ready')}>Put back</Button>
+              {show}
+            </Reply>
+          )}
         </>
       )}
     </>
@@ -131,7 +142,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
 const promptOf = ({ prompt }: OwnButton, more: string) => [prompt, more.trim()].filter(Boolean).join(/^\/\S+[^\n]*$/.test(prompt) ? ' ' : '\n\n');
 
 /** A message to the agent that has worked on it. A [button] of the user brings its prompt, so there is nothing to write. */
-function Reply({ task, hint, button, children }: { task: Task; hint: string; button?: OwnButton; children?: ReactNode }) {
+export function Reply({ task, hint, button, children }: { task: Task; hint: string; button?: OwnButton; children?: ReactNode }) {
   const { act, mode, setMode, writeDraft } = useBoard();
   const name = `${button ? `own:${button.id}` : 'reply'} ${task.key}`;
   const [text, setText] = useDraft(name);
