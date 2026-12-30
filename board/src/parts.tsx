@@ -1,5 +1,5 @@
 import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
-import type { Answer, Ask, OwnButton, Place, Skill, Task, TaskAsk, TaskState, Tell } from './bridge';
+import type { Answer, Ask, BoardState, OwnButton, Place, Skill, Task, TaskAsk, TaskState, Tell } from './bridge';
 import { COMMAND, Field } from './Field';
 import { tip } from './Tips';
 
@@ -13,6 +13,7 @@ export interface BoardTools {
   /** How many tasks a category has. */
   counts: Record<string, number>;
   auto: boolean;
+  onAccept: BoardState['onAccept'];
   skills: Skill[];
   buttons: OwnButton[];
   setButtons(buttons: OwnButton[]): void;
@@ -127,12 +128,17 @@ const GLYPHS: Record<Shown, React.ReactNode> = {
   sent: <><circle cx="9" cy="9" r="7" /><path d="M7.7 5.6L5.6 7.7l2.1 2.1M5.9 7.7h4.3a2 2 0 0 1 0 4H8.4" /></>,
   leaving: <><circle cx="9" cy="9" r="7" /><path d="M5.8 9.3l2.3 2.3 4.2-4.8" /></>,
 };
+/** Of a task that was accepted, while its agent does the rest or waits for that. */
+const FINISHING: Partial<Record<Shown, React.ReactNode>> = {
+  working: <><circle cx="9" cy="9" r="7" opacity=".35" /><path className="turn" d="M9 2a7 7 0 0 1 7 7" /><path className="tick" d="M6.2 9.2l2 2 3.6-4.1" /></>,
+  sent: <><circle cx="9" cy="9" r="7" /><path className="tick" d="M5.8 9.3l2.3 2.3 4.2-4.8" /></>,
+};
 
-/** An approved task shows its `place` in the order instead of a dot. */
-export const Glyph = ({ state, name, means, place }: { state: Shown; name: string; means: string; place?: number }) => (
+/** An approved task shows its `place` in the order instead of a dot, and one that was `accepted` its tick. */
+export const Glyph = ({ state, name, means, place, accepted }: { state: Shown; name: string; means: string; place?: number; accepted: boolean }) => (
   <span key={state} className="symbol" {...tip(name, means)}>
     <svg className="glyph" viewBox="0 0 18 18" aria-hidden="true">
-      {place ? <><circle cx="9" cy="9" r="8" /><text className={place > 9 ? 'long' : ''} x="9" y="9">{place}</text></> : GLYPHS[state]}
+      {place ? <><circle cx="9" cy="9" r="8" /><text className={place > 9 ? 'long' : ''} x="9" y="9">{place}</text></> : (accepted && FINISHING[state]) || GLYPHS[state]}
     </svg>
   </span>
 );
@@ -234,6 +240,8 @@ export function Places({ chosen, choose }: { chosen: string; choose: (place: str
       <div
         ref={menu} id={id} popover="auto" className="menu" style={{ positionAnchor: `--${CSS.escape(id)}` }} onKeyDown={keys}
         onToggle={(event) => {
+          // The suggestions of a field in it open and close as well.
+          if (event.target !== event.currentTarget) return;
           const opens = event.newState === 'open';
           setOpen(opens);
           setAdding(false);

@@ -7,6 +7,7 @@ import com.intellij.openapi.project.Project
 import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.state.BoardButtonState
 import dev.claudegrid.state.ClaudeGridState
+import dev.claudegrid.state.OnAccept
 
 /**
  * A button of the user for finished tasks: it sends a prompt to the agent that has worked on the task. It is never read from
@@ -61,6 +62,23 @@ class BoardManager(private val project: Project) {
         get() = state.boardLinking
         set(value) {
             state.boardLinking = value
+        }
+
+    /**
+     * What happens once a task is accepted. Like [buttons] it is only kept here and never read from the project: its agent goes
+     * on with it, and may merge or push something.
+     */
+    var onAccept: OnAccept
+        get() = state.boardOnAccept
+        set(value) {
+            state.boardOnAccept = value
+        }
+
+    /** What the agent gets with [OnAccept.OWN]. It is kept while something else is chosen. */
+    var onAcceptPrompt: String
+        get() = state.boardOnAcceptPrompt.orEmpty()
+        set(value) {
+            state.boardOnAcceptPrompt = value
         }
 
     /** The user does not want anything to move. Known once the page has asked the system; until then nothing moves either. */

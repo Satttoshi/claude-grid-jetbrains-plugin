@@ -1,5 +1,5 @@
 // Stands in for the plugin: invented tasks, and agents that only pretend. For looking at the page in a normal browser.
-import type { Answer, Ask, BoardState, Bridge, FromPlugin, Look, Question, Skill, Slide, Task } from './bridge';
+import type { Answer, Ask, BoardState, Bridge, FromPlugin, Look, OnAccept, Question, Skill, Slide, Task } from './bridge';
 
 const DARK: Look = {
   dark: true, still: false, size: 13, font: 'Inter', mono: 'JetBrains Mono',
@@ -104,6 +104,11 @@ const rare = (): Omit<Task, 'seen'>[] => [
     sent: { message: 'Half degrees, please.', at: minutes(3), lost: 'Your message did not reach the agent. Start it, and its conversation is opened again with your message. What stands in the way may be in its pane.' } },
   { key: 't43', number: 43, place: 'Sensors', state: 'working', pane: true, since: minutes(2), text: 'Name the sensors after their rooms',
     sent: { message: 'The one in the attic is called "Room 7".', at: minutes(5) } },
+  { key: 't48', number: 48, place: 'Website', state: 'stuck', pane: true, accepted: 'merge', text: 'Write the wind in words as well',
+    said: 'I did not merge [pull request 14](https://example.org/weather/pull/14). Since you looked at it, somebody has changed the same sentence on `main`: it says "breeze" where I have "light wind". Which one should stay?' },
+  { key: 't49', number: 49, place: 'App', state: 'sent', pane: true, accepted: 'merge', text: 'Remember the last city', said: 'The app opens with the city you looked at last.', sent: { at: minutes(1) } },
+  { key: 't50', number: 50, place: 'App', state: 'working', pane: true, accepted: 'merge', since: minutes(1), text: 'Show the sunrise' },
+  { key: 't51', number: 51, place: 'Docs', state: 'check', elsewhere: true, text: 'List the sensors that work', said: '2026-12-01, done: They are in a table now.' },
   { key: 't41', number: 41, place: 'Docs', state: 'idea', text: 'Draw the wiring of the rain gauge', hint: 'It is approved in the list, but not by you on this computer.' },
 ];
 
@@ -127,6 +132,7 @@ export function standIn(): Bridge {
       ...['Sensors', 'Website', 'Docs'].map((name) => ({ name, note: '', seen: '' })),
     ],
     agents: { active: 0, limit: 3, most: 8 }, done: wanted.has('empty') ? 0 : 12,
+    onAccept: { how: (wanted.get('accept') ?? 'archive') as OnAccept, prompt: '' },
     auto: wanted.has('auto'), ...(wanted.has('rare') && { autoOff: 'Auto mode is off: an error stopped the agent of task 32 (rate_limit).', notCompared: 'The command claude was not found.', problem: '.claude-grid/board.json cannot be used: elsewhere.md is not in the project.' }),
   };
   const ears = new Set<(message: FromPlugin) => void>();
@@ -134,7 +140,7 @@ export function standIn(): Bridge {
   const answered = new Set<string>(['t35']);
   /** What a task was before it was sent back. */
   const before = new Map<string, 'check' | 'stuck'>();
-  let next = 50;
+  let next = 60;
   let links = ties();
 
   /** The approved ones, with what they need in front of them, as the plugin does it. */
@@ -177,8 +183,15 @@ export function standIn(): Bridge {
   };
   const publish = () => ears.forEach((hear) => hear({ is: 'state', state: picture() }));
   const start = (task: Task) => {
+    if (task.accepted) answered.add(task.key);
     Object.assign(task, { state: 'working', since: Date.now(), pane: true, said: undefined, slides: undefined, questions: undefined, sent: undefined });
     steps.set(task.key, 0);
+  };
+
+  const archive = (task: Task) => {
+    state.tasks = state.tasks.filter((one) => one !== task);
+    state.done++;
+    return null;
   };
 
   const compare = () => {
@@ -189,6 +202,7 @@ export function standIn(): Bridge {
   const change = (ask: Ask): string | null => {
     if (ask.do === 'auto') { state.auto = ask.on; delete state.autoOff; return null; }
     if (ask.do === 'limit') { state.agents.limit = ask.to; return null; }
+    if (ask.do === 'onAccept') { state.onAccept = { how: ask.how, prompt: ask.prompt ?? state.onAccept.prompt }; return null; }
     if (ask.do === 'add') {
       const task: Task = { seen: '', key: `t${next}`, number: ask.approve ? next : null, place: ask.place, state: ask.approve ? 'ready' : 'idea', text: ask.text };
       state.tasks.push(task);
@@ -244,17 +258,25 @@ export function standIn(): Bridge {
         if (task.sent) answered.add(task.key);
         start(task);
         return null;
-      case 'accept': state.tasks = state.tasks.filter((one) => one !== task); state.done++; return null;
-      case 'back': Object.assign(task, { state: 'ready', held: 'An agent has begun with it before, so it waits until you start it.', said: undefined, slides: undefined, questions: undefined, since: undefined, pane: false, sent: undefined }); state.tasks = [task, ...state.tasks.filter((one) => one !== task)]; return null;
+      case 'accept':
+        if (state.onAccept.how === 'archive' || ask.only || task.elsewhere) return archive(task);
+        task.accepted = state.onAccept.how;
+        if (busy() < state.agents.limit) start(task);
+        else {
+          before.set(task.key, 'check');
+          Object.assign(task, { state: 'sent', sent: { at: Date.now() } });
+        }
+        return null;
+      case 'back': Object.assign(task, { accepted: undefined, state: 'ready', held: 'An agent has begun with it before, so it waits until you start it.', said: undefined, slides: undefined, questions: undefined, since: undefined, pane: false, sent: undefined }); state.tasks = [task, ...state.tasks.filter((one) => one !== task)]; return null;
       case 'unsend':
         if (!task.sent) return 'It was sent in the meantime.';
-        Object.assign(task, { state: task.state === 'sent' ? before.get(task.key) ?? 'check' : task.state, sent: undefined });
+        Object.assign(task, { state: task.state === 'sent' ? before.get(task.key) ?? 'check' : task.state, sent: undefined, accepted: undefined });
         return null;
       case 'reply':
       case 'answer':
         if (ask.do === 'reply') {
           if (task.state === 'check' || task.state === 'stuck') before.set(task.key, task.state);
-          Object.assign(task, { state: 'sent', sent: { message: ask.message, at: Date.now() } });
+          Object.assign(task, { state: 'sent', sent: { message: ask.message, at: Date.now() }, accepted: undefined });
           return null;
         }
         answered.add(task.key);
@@ -281,7 +303,10 @@ export function standIn(): Bridge {
     for (const task of state.tasks.filter((one) => one.state === 'working')) {
       const step = (steps.get(task.key) ?? 0) + 1;
       steps.set(task.key, step);
-      if (step === 2 && !answered.has(task.key)) {
+      if (task.accepted && step >= 2) {
+        archive(task);
+        changed = true;
+      } else if (step === 2 && !answered.has(task.key)) {
         Object.assign(task, { state: 'ask', answerable: true, questions: [{ question: 'Where should it show up first?', options: [{ label: 'On the phone' }, { label: 'On the website' }] }] });
         changed = true;
       } else if (step >= (scripts[task.key]?.steps ?? 4)) {

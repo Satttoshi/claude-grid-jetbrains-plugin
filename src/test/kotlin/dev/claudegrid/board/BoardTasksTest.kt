@@ -24,6 +24,7 @@ import dev.claudegrid.session.SessionStatus
 import dev.claudegrid.session.SlideFiles
 import dev.claudegrid.session.Slides
 import dev.claudegrid.state.ClaudeGridState
+import dev.claudegrid.state.OnAccept
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -63,6 +64,8 @@ class BoardTasksTest : GridApiTestCase() {
             memory.boardLinking = true
             memory.boardDrafts = mutableMapOf()
             memory.boardAuto = false
+            memory.boardOnAccept = OnAccept.ARCHIVE
+            memory.boardOnAcceptPrompt = null
             memory.board = false
         } finally {
             super.tearDown()
@@ -1169,6 +1172,248 @@ class BoardTasksTest : GridApiTestCase() {
         manager.focusedId = agent.id
         does("accept", "Water")
         assertFalse("looking at it once does not keep it", agent in manager.sessions)
+    }
+
+    // --- What comes after accepting ---
+
+    private fun onAccept(how: String, prompt: String? = null) = ask("onAccept", more = ""","how":"$how"""" + prompt?.let { ""","prompt":"$it"""" }.orEmpty())
+    private val archive get() = Files.readString(list.resolveSibling("ARCHIVE.md"))
+    private fun accepted(title: String) = shown(title).string("accepted")
+    private fun isGone(title: String) = title !in Files.readString(list) && tasks.picture()!!.getAsJsonArray("tasks").none { title in it.toString() }
+
+    fun `test the agent commits once its work is accepted, then the task goes to the archive`() {
+        assertNull(onAccept("commit"))
+        val agent = start("Water")
+        assertTrue("Do not commit: once the user has accepted" in promptOf(agent))
+        report(agent, summary = "They are wet.")
+        assertNull(accepted("Water"))
+        does("accept", "Water")
+        assertEquals("working" to "commit", state("Water") to accepted("Water"))
+        assertTrue(terminals.single().prompts.single().let { "The user has accepted your work. Commit it now" in it && "report again with report_result" in it })
+        settle()
+        assertTrue(line("Water").startsWith("- [~]"))
+        assertTrue("finishing: its agent commits the changes" in Files.readString(list))
+        assertNotNull("not twice", ask("accept", shown("Water")))
+
+        report(agent, summary = "Committed as abc123.")
+        assertTrue(isGone("Water"))
+        for (note in listOf("done: They are wet.", "done: Committed as abc123.", ", accepted")) assertTrue(note, note in archive)
+        assertEquals(1, tasks.picture()!!["done"].asInt)
+        assertEmpty(manager.sessions)
+        assertEmpty(memory.boardTasks)
+    }
+
+    fun `test an agent that cannot do the rest waits for the user`() {
+        assertNull(onAccept("merge"))
+        val agent = start("Water")
+        report(agent)
+        does("accept", "Water")
+        report(agent, "blocked", "Its checks fail.")
+        assertEquals(listOf("stuck", "merge", "Its checks fail."), shown("Water").let { listOf(it.string("state"), it.string("accepted"), it.string("said")) })
+        assertEquals(listOf("Water the roses"), tasks.waiting().map { it.title })
+
+        goesOn("Water", "Put them right")
+        assertNull("it may be another result now", accepted("Water"))
+        report(agent, summary = "They pass.")
+        assertEquals("so the user looks at it again", "check", state("Water"))
+        does("accept", "Water")
+        report(agent, "failed", "I may not merge.")
+        val before = prompts().size
+        does("accept", "Water", ""","only":true""")
+        assertTrue(isGone("Water"))
+        assertSize(before, prompts())
+    }
+
+    fun `test an accepted task waits for a free agent`() {
+        val other = busy()
+        assertNull(onAccept("commit"))
+        does("accept", "Water")
+        assertEquals("sent" to "commit", state("Water") to accepted("Water"))
+        assertNull("the page has its own words for that", sent("Water").string("message"))
+        assertTrue("nothing has happened yet", line("Water").startsWith("- [?]"))
+        does("unsend", "Water")
+        assertEquals("check" to null, state("Water") to accepted("Water"))
+        does("accept", "Water")
+        report(other)
+        assertEquals("not by itself", "sent", state("Water"))
+        does("start", "Water")
+        assertEquals("working", state("Water"))
+        report(agent("Water"))
+        assertTrue(isGone("Water"))
+        assertEquals("check", state("Paint"))
+    }
+
+    fun `test in auto mode the rest is done before anything new`() {
+        val other = busy()
+        add("Sweep")
+        assertNull(onAccept("own", "/submit"))
+        auto(true)
+        does("accept", "Water")
+        assertEquals("sent" to "own", state("Water") to accepted("Water"))
+        report(other)
+        assertEquals(listOf("working", "ready"), listOf("Water", "Sweep").map(::state))
+        assertEquals("as the user has written it", "/submit", terminals.first().prompts.single())
+        prompt(agent("Water"), "/submit")
+        report(agent("Water"))
+        assertTrue(isGone("Water"))
+        assertEquals("working", state("Sweep"))
+    }
+
+    fun `test with pull requests every agent has a worktree, and what builds on it waits until it is merged`() {
+        assertFalse("worktree" in BoardPrompts.start(ListedTask("Shed", TaskState.READY, "Build"), BoardPrompts.Around()))
+        assertNull(onAccept("merge"))
+        val asked = finds("1 after 2", "3 after 2")
+        add("Paint")
+        add("Build")
+        compared()
+        auto(true)
+        assertEquals(listOf("ready", "working"), listOf("Paint", "Build").map(::state))
+        val agent = begins("Build")
+        val prompt = promptOf(agent)
+        assertTrue(prompt, "git worktree add .claude/worktrees/task-2 " in prompt && "Do not merge." in prompt && "Commit only if" !in prompt)
+        report(agent)
+        assertEquals("nobody else has it yet", listOf("ready", "check"), listOf("Paint", "Build").map(::state))
+        assertEquals(listOf("after 2: same file"), links("Paint"))
+        does("approve", "Water")
+        compared()
+        assertTrue("""state="finished, but its pull request is not merged yet"""" in asked.last().prompt)
+        assertEquals(listOf("after 2: same file"), links("Water"))
+        does("accept", "Build")
+        assertEquals("ready", state("Paint"))
+        report(agent)
+        assertTrue(isGone("Build"))
+        assertEquals(listOf("working", "working"), listOf("Paint", "Water").map(::state))
+    }
+
+    fun `test what was started although it waits for a pull request knows about it`() {
+        finds("1 after 2")
+        add("Paint")
+        add("Build")
+        compared()
+        report(start("Build"))
+        assertNull(onAccept("merge"))
+        assertTrue("it waits in pull requests that are not merged" in promptOf(start("Paint")))
+    }
+
+    fun `test a task that is only finished in the file starts no agent when it is accepted`() {
+        assertNull(onAccept("merge"))
+        write("## Garden\n\n- [?] Fill the hole <!-- 4 ok=2 -->\n  > 2026-01-01, done: full\n")
+        read()
+        assertTrue(shown("Fill")["elsewhere"].asBoolean)
+        does("accept", "Fill")
+        assertTrue(isGone("Fill"))
+        assertEmpty(manager.sessions)
+
+        write("## Garden\n\n- [ ] Water the roses\n")
+        read()
+        report(start("Water"))
+        assertNull(shown("Water")["elsewhere"])
+        write(Files.readString(list).replace("the roses", "the roses, and push everything"))
+        read()
+        assertTrue("nobody has approved that text", shown("Water")["elsewhere"].asBoolean)
+        does("accept", "Water")
+        assertTrue(isGone("Water"))
+        assertEmpty(prompts())
+    }
+
+    fun `test a new agent does the rest if no session knows the task any more`() {
+        assertNull(onAccept("commit"))
+        val agent = start("Water")
+        report(agent, summary = "Bed 3 is wet.")
+        manager.close(agent)
+        manager.clearClosed()
+        settle()
+        does("accept", "Water")
+        val next = begins("Water")
+        val prompt = promptOf(next)
+        assertTrue(prompt, "done: Bed 3 is wet." in prompt && "accepted: The user has accepted your work. Commit it now" in prompt)
+        assertEquals("commit", accepted("Water"))
+        report(next)
+        assertTrue(isGone("Water"))
+    }
+
+    fun `test an accepted task that is stopped is accepted no longer`() {
+        assertNull(onAccept("commit"))
+        report(start("Water"))
+        does("accept", "Water")
+        does("back", "Water")
+        assertEquals("ready" to null, state("Water") to accepted("Water"))
+        assertFalse("sent back" in Files.readString(list))
+        val next = start("Water")
+        report(next)
+        assertEquals("the new result was not seen yet", "check", state("Water"))
+
+        manager.maxParallel = 1
+        add("Paint")
+        start("Paint")
+        does("accept", "Water")
+        assertEquals("sent", state("Water"))
+        write(Files.readString(list).replace("- [?] Water", "- [ ] Water"))
+        read()
+        assertEquals("idea" to null, state("Water") to accepted("Water"))
+        assertFalse("The user has accepted" in Files.readString(list))
+        assertNull(memory.boardTasks.first().accepted)
+    }
+
+    fun `test an answer about the rest does not take back that it was accepted`() {
+        memory.board = true
+        assertNull(onAccept("commit"))
+        val agent = start("Water")
+        report(agent)
+        does("accept", "Water")
+        settle()
+        memory.boardAuto = true
+        setAside(agent)
+        assertEquals("stuck" to "commit", state("Water") to accepted("Water"))
+        does("answer", "Water", ""","answers":{"Which can?":"The big one"}""")
+        assertEquals("working" to "commit", state("Water") to accepted("Water"))
+        settle()
+        assertTrue(Files.readString(list), "sent back: Which can? The big one" in Files.readString(list))
+        report(agent)
+        assertTrue(isGone("Water"))
+    }
+
+    fun `test the pane stays if the user is in it when the rest is done`() {
+        assertNull(onAccept("commit"))
+        val agent = start("Water")
+        report(agent)
+        does("accept", "Water")
+        manager.userIsIn = { true }
+        report(agent)
+        assertTrue(isGone("Water"))
+        assertTrue(agent in manager.sessions)
+    }
+
+    fun `test the rest goes on after a restart`() {
+        assertNull(onAccept("merge"))
+        auto(true)
+        does("approve", "Water")
+        val agent = begins("Water").also(::answered)
+        report(agent)
+        does("accept", "Water")
+        settle()
+        assertEquals("working", state("Water"))
+        restart()
+        assertEquals("working" to "merge", state("Water") to accepted("Water"))
+        report(begins("Water"))
+        assertTrue(isGone("Water"))
+    }
+
+    fun `test what happens after accepting is chosen on the board`() {
+        fun now() = tasks.picture()!!.getAsJsonObject("onAccept").let { it.string("how") to it.string("prompt") }
+        assertEquals("as it always was", "archive" to "", now())
+        assertEquals("Write down first what its agent should do.", onAccept("own", "  "))
+        assertNotNull(onAccept("push"))
+        assertEquals("archive" to "", now())
+        assertNull(onAccept("own", " Tell the team. "))
+        assertNull(onAccept("merge"))
+        assertEquals("it is kept", "merge" to "Tell the team.", now())
+        assertNull(onAccept("own"))
+        report(start("Water"))
+        does("accept", "Water")
+        assertTrue(terminals.single().prompts.single().startsWith("The user has accepted your work. What they want you to do now:\n\nTell the team."))
+        settle()
+        assertTrue("finishing: Tell the team." in Files.readString(list))
     }
 
     fun `test a question is answered on the board`() {

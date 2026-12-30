@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { acceptMeans, doesOnAccept } from './Accept';
 import type { OwnButton, Question, Task, TaskLink } from './bridge';
 import { Field } from './Field';
 import { Button, Buttons, Glyph, PlaceName, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
@@ -35,6 +36,15 @@ function startOf({ held, links = [] }: Task) {
   return 'Starts by itself as soon as an agent is free.';
 }
 
+/** How it goes on with a task the user has accepted, while its agent has something left to do. */
+function restOfIt({ accepted, sent }: Task, state: Shown, auto: boolean) {
+  const rest = `its agent ${doesOnAccept(accepted ?? 'archive')}`;
+  if (state === 'stuck') return 'You have accepted it, but its agent could not do the rest. After your answer it comes back to you once more.';
+  if (state !== 'sent') return `You have accepted it. Now ${rest}, then it goes to the archive.`;
+  if (sent?.lost) return sent.lost;
+  return auto ? `You have accepted it. As soon as an agent may work, ${rest}.` : `You have accepted it, but all agents were busy. Once you start it, ${rest}.`;
+}
+
 /** What an approved task waits for. It can be removed: the user knows better. */
 function Ties({ task }: { task: Task }) {
   const { act, hint } = useBoard();
@@ -61,7 +71,7 @@ function Ties({ task }: { task: Task }) {
 export function Row({ task, state, open, hinted, trouble, point }: {
   task: Task; state: Shown; open: boolean; hinted: boolean; trouble: string | undefined; point: (key: string | null) => void;
 }) {
-  const { auto, named, placeOf, step, toggle } = useBoard();
+  const { auto, named, onAccept, placeOf, step, toggle } = useBoard();
   const title = titleOf(task.text);
   // An open question has its answers right below, so there is no step to take first.
   const inPane = state === 'ask' && !task.answerable;
@@ -72,8 +82,9 @@ export function Row({ task, state, open, hinted, trouble, point }: {
       onPointerEnter={() => point(task.key)} onPointerLeave={() => point(null)}
     >
       <div className="head">
-        <Glyph state={state} place={state === 'ready' ? placeOf(task.key) : undefined} name={NAMES[state]} means={
-          state === 'ready' ? `${auto ? startOf(task) : MEANS.ready} Drag it to change the order.`
+        <Glyph state={state} place={state === 'ready' ? placeOf(task.key) : undefined} accepted={!!task.accepted} name={task.accepted && (state === 'working' || state === 'sent') ? 'Accepted' : NAMES[state]} means={
+          task.accepted && (state === 'working' || state === 'sent') ? restOfIt(task, state, auto)
+            : state === 'ready' ? `${auto ? startOf(task) : MEANS.ready} Drag it to change the order.`
             : state === 'sent' && task.sent?.lost ? task.sent.lost
             : state === 'sent' && auto ? 'It goes on by itself as soon as an agent is free, before anything new.'
             : inPane ? `The agent ${task.permission ? 'asks to be allowed something' : 'has a question'}. You ${task.permission ? 'decide that' : 'answer it'} in its pane.` : MEANS[state]
@@ -85,7 +96,10 @@ export function Row({ task, state, open, hinted, trouble, point }: {
         {state === 'working' && task.since !== undefined && <Since time={task.since} />}
         {name && (
           // The second click of a double click would start what the first one has approved.
-          <Button main={open && state === 'check'} aria-label={`${name}: ${title}`} onClick={(event) => { if (event.detail < 2) step(task, state); }}>{name}</Button>
+          <Button
+            main={open && state === 'check'} aria-label={`${name}: ${title}`} onClick={(event) => { if (event.detail < 2) step(task, state); }}
+            {...(state === 'check' && tip('Accept', acceptMeans(task, onAccept.how)))}
+          >{name}</Button>
         )}
       </div>
       {state === 'ready' && <Ties task={task} />}
@@ -98,7 +112,7 @@ export function Row({ task, state, open, hinted, trouble, point }: {
 }
 
 function Body({ task, state }: { task: Task; state: Shown }) {
-  const { act, auto, buttons, places, present, presenting, setMode, takeBack, tell, ...board } = useBoard();
+  const { act, auto, buttons, onAccept, places, present, presenting, setMode, takeBack, tell, ...board } = useBoard();
   const { key } = task;
   // On top of the slides is the same field, and a text can only be written in one place.
   const mode = presenting ? null : board.mode;
@@ -128,7 +142,8 @@ function Body({ task, state }: { task: Task; state: Shown }) {
           </Buttons>
         </>
       )}
-      {(state === 'working' || state === 'ask') && task.sent && (
+      {task.accepted && state !== 'check' && !(state === 'sent' && task.sent?.message) && <p className={state === 'stuck' ? '' : 'quiet'}><Rich text={restOfIt(task, state, auto)} /></p>}
+      {(state === 'working' || state === 'ask') && task.sent?.message && (
         <>
           <p className="quiet">{auto ? 'Your message goes out after that:' : 'After that, your message waits until you start it:'}</p>
           <p className="message"><Rich text={task.sent.message} /></p>
@@ -137,9 +152,13 @@ function Body({ task, state }: { task: Task; state: Shown }) {
       {state === 'sent' && (
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
-          {task.sent && <p className="message"><Rich text={task.sent.message} /></p>}
-          {task.sent?.lost ? <p><Rich text={task.sent.lost} /></p>
-            : <p className="quiet">{auto ? 'Goes on by itself as soon as an agent is free, before anything new.' : 'Waits with your message until you start it.'}</p>}
+          {task.sent?.message && (
+            <>
+              <p className="message"><Rich text={task.sent.message} /></p>
+              {task.sent.lost ? <p><Rich text={task.sent.lost} /></p>
+                : <p className="quiet">{auto ? 'Goes on by itself as soon as an agent is free, before anything new.' : 'Waits with your message until you start it.'}</p>}
+            </>
+          )}
           <Buttons>
             <Button onClick={() => takeBack(task)}>Take back</Button>
             {show}
@@ -168,6 +187,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
           <Tiles task={task} />
+          <p className="quiet">{acceptMeans(task, onAccept.how)}</p>
           {mode === 'reply' ? <Reply task={task} hint={HINTS.check} />
             : pressed ? <Reply key={pressed.id} task={task} button={pressed} hint="Anything to add? Enter sends it" />
               : mode?.startsWith('set:') ? <ButtonForm key={mode} id={mode.slice(4)} /> : (
@@ -192,6 +212,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
             </Questions>
           ) : (
             <Reply task={task} hint={HINTS.stuck}>
+              {task.accepted && <Button onClick={() => act({ do: 'accept', key, only: true }, 'leaving')} {...tip('Archive it anyway', 'You see to the rest yourself, or it is not needed.')}>Archive it anyway</Button>}
               <Button onClick={() => act({ do: 'back', key }, 'ready')}>Put back</Button>
               {show}
             </Reply>

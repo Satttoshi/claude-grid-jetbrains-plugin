@@ -65,16 +65,16 @@ A task goes through these steps, each with its next step as a button:
 1. **Ideas**: what you have written down. Nothing happens to it.
 2. **Approved**: "Start" gives it to an agent in a new pane, with its text, the note of its category and how to work and report. Tasks you have sent back wait here as well, at the top. The others are [in the order in which they are to start](#the-order-of-the-tasks).
 3. **Working**: a click on the task brings its pane to the front. "Stop" ends the agent; its files stay as they are.
-4. **Waits for you**: the agent is done, has a question or is stuck. Questions are answered on the board, or in the pane if you prefer. What Claude wants to be allowed to do is decided in its pane. Accept the result, or send it back with what is missing. That starts nothing yet.
+4. **Waits for you**: the agent is done, has a question or is stuck. Questions are answered on the board, with a choice or in your own words, or in the pane if you prefer. What Claude wants to be allowed to do is decided in its pane. Accept the result, or send it back with what is missing. That starts nothing yet.
 5. **Sent back**: the task is among the approved ones again, with your message, and so is a stuck one you have answered. "Start" sends the message, and the same session goes on. "Take back" puts your text into its field again.
 
-With **Auto mode**, the switch at the top of the board, approved tasks start by themselves as soon as an agent is free, in [their order](#the-order-of-the-tasks) and up to the same limit. What you have sent back goes on first, in the order in which you sent it. It is off until you switch it on, per project. After a restart of the IDE, or a crash, it goes on by itself: the tool window opens if there is something to do, and agents that were interrupted go on in their old session. Without auto mode they wait for you as stuck tasks. The agents share the files of the project, so set the limit to 1 if they should work one after the other. Each approval starts one agent: a task that you stop or put back waits until you start it yourself. If a task cannot be started or an error stops an agent, for example a usage limit, auto mode switches itself off and the board says why.
+With **Auto mode**, the switch at the top of the board, approved tasks start by themselves as soon as an agent is free, in [their order](#the-order-of-the-tasks) and up to the same limit. What you have sent back goes on first, in the order in which you sent it. It is off until you switch it on, per project. After a restart of the IDE, or a crash, it goes on by itself: the tool window opens if there is something to do, and agents that were interrupted go on in their old session. Without auto mode they wait for you as stuck tasks. The agents share the files of the project, so set the limit to 1 if they should work one after the other. Each approval starts one agent: a task that you stop or put back waits until you start it yourself. It then has a red pause sign instead of its number, and says why, and the others go past it. If a task cannot be started or an error stops an agent, for example a usage limit, auto mode switches itself off and the board says why.
 
 **If you are away in auto mode**, a question does not hold up the other tasks. After two minutes without an answer, the agent takes the choice it recommends if that is easy to undo, and says so in its report. Otherwise it stops, its task is set aside under "Waits for you", and the next one begins. You can still answer there: your answer goes to the same agent as soon as one may work, before anything new starts. What Claude wants to be allowed is turned down after the same time. As long as you are typing an answer, or have chosen to answer in the pane, nothing is set aside.
 
-All agents work in the same folder. An agent that stops names the files it has changed but not committed, and the next ones are told to leave them alone.
+All agents work in the same folder, unless each task gets [a pull request of its own](#what-happens-when-you-accept). An agent that stops names the files it has changed but not committed, and the next ones are told to leave them alone.
 
-An accepted task moves to the archive and its pane is closed. While the board is not in sight, a notification tells you when something waits, and the icon of the tool window and the switch have a mark.
+An accepted task moves to the archive and its pane is closed, at once or after its agent has [done the rest](#what-happens-when-you-accept). While the board is not in sight, a notification tells you when something waits, and the icon of the tool window and the switch have a mark.
 
 | Key | On the board |
 | --- | --- |
@@ -89,12 +89,29 @@ A finished task can have buttons of your own next to "Send back": "+ Button" ask
 
 Type `/` in any text field of the board to choose from the skills and commands Claude Code has in this project: those in `.claude/skills` and `.claude/commands`, from the project directory up to the root of the repository, and your own in `~/.claude`. After them come those of the plugins that are installed and switched on for this project, by their full name such as `/my-plugin:setup`, and those of your claude.ai account (`/anthropic-skills:pdf`). The ones it knows are highlighted. Skills of directories below the project and of plugins you have switched on at claude.ai are not suggested, but you can type them. Web addresses in tasks and reports open in your browser.
 
+### What happens when you accept
+
+**When you accept**, at the top of the board, says for the whole project what comes after Accept:
+
+| Choice | While an agent works | When you accept |
+| --- | --- | --- |
+| **Only archive it** | It leaves its changes as the project's own rules say, for example its `CLAUDE.md` | The task goes to the archive, nothing else happens |
+| **Commit the changes** | It leaves its changes uncommitted | Its agent commits them |
+| **Merge its pull request** | It works in a git worktree of its own (`.claude/worktrees/`), on its own branch, and opens a pull request | Its agent merges that, removes branch and worktree, and updates your folder if that is possible without touching open changes |
+| **Your own prompt…** | As with "Only archive it" | Its agent gets your prompt, for example `/submit` |
+
+"Only archive it" is what you get until you choose something else. The agent that has worked on the task does the rest, in the same conversation. The task stays on the board until that is reported as done. If something is in the way, such as a conflict or a failing check, the task waits for you again; "Archive it anyway" takes it off the board without the rest. If all agents are busy, an accepted task waits like one you have sent back.
+
+What a task says itself counts more: "commit this directly on main" needs no pull request. The same is true for the instructions of the project, which is the place for how branches are named and how pull requests are merged. With pull requests, a task that builds on another one waits until you have accepted that, because only then its changes are there.
+
+The choice belongs to the project but is kept on your computer only, and the board never takes it from a file in the repository. A task no agent on this computer has worked on only goes to the archive.
+
 ### The order of the tasks
 
 You decide what is important, and Claude finds out what depends on what.
 
 - **Your order**: a task you approve goes to the end. Drag it to where you want it, or move it with `Alt+Up` and `Alt+Down`. The number in its circle is its place.
-- **"After #20"**: the task builds on another one, or that one decides something both of them change. The other task moves in front of it, and auto mode waits until it is reported as done. It does not wait for you to accept it. If the other one gets stuck or you send it back, the task waits, and those that do not need it go ahead.
+- **"After #20"**: the task builds on another one, or that one decides something both of them change. The other task moves in front of it, and auto mode waits until it is reported as done. It does not wait for you to accept it, except [with pull requests](#what-happens-when-you-accept). If the other one gets stuck or you send it back, the task waits, and those that do not need it go ahead.
 - **"Not together with #18"**: both change the same part of the same files, so auto mode does not let two agents work on them at the same time.
 - **You know better**: the cross removes such a link, and so does dragging a task in front of the one it needs. Claude does not find it again unless one of the two texts changes. "Start" always works, whatever a task waits for.
 

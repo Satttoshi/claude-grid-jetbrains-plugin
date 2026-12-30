@@ -1,13 +1,20 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 8;
+export const VERSION = 9;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
  * back, and like `ready` it waits to be started.
  */
 export type TaskState = 'idea' | 'ready' | 'working' | 'ask' | 'check' | 'stuck' | 'sent';
+
+/**
+ * What happens once the user accepts a task. `archive`: it goes to the archive, and that is all. Otherwise its agent does the
+ * rest first: `commit` its changes, `merge` the pull request that agents open then for every task, or what the user has
+ * written (`own`).
+ */
+export type OnAccept = 'archive' | 'commit' | 'merge' | 'own';
 
 export interface Question {
   question: string;
@@ -55,6 +62,10 @@ export interface Task {
   state: TaskState;
   /** The first line is the title. */
   text: string;
+  /** The user has accepted it, and its agent does this before it goes to the archive. */
+  accepted?: OnAccept;
+  /** No agent on this computer has worked on this text, so accepting it only takes it to the archive. */
+  elsewhere?: boolean;
   /** What the agent has reported, or why it cannot go on. */
   said?: string;
   slides?: Slide[];
@@ -73,10 +84,10 @@ export interface Task {
   /** Only for an approved one, and only as long as the other task is not done. */
   links?: TaskLink[];
   /**
-   * What the user has sent back and no agent has got yet, and when, in milliseconds. `lost`: it was given to its agent, but did
-   * not arrive there. That says why, and how it goes on.
+   * What the user has sent back and no agent has got yet, and when, in milliseconds. Without a `message` it is what comes after
+   * accepting it. `lost`: it was given to its agent, but did not arrive there. That says why, and how it goes on.
    */
-  sent?: { message: string; at: number; lost?: string };
+  sent?: { message?: string; at: number; lost?: string };
   /** When the agent has started, in milliseconds. */
   since?: number;
   /** It has a pane, open or in the dock. */
@@ -102,6 +113,8 @@ export interface BoardState {
   auto: boolean;
   /** Why the plugin has switched that off. */
   autoOff?: string;
+  /** What happens once a task is accepted. The `prompt` is only used with `own`, but kept. */
+  onAccept: { how: OnAccept; prompt: string };
   /** Claude looks which approved tasks depend on each other. Auto mode waits for that. */
   comparing?: boolean;
   /** Why it could not. */
@@ -158,7 +171,9 @@ export interface First {
 /** Changes one task. */
 export type TaskAsk =
   | { do: 'edit'; key: string; text: string; place: string }
-  | { do: 'approve' | 'unapprove' | 'remove' | 'start' | 'accept' | 'back'; key: string }
+  | { do: 'approve' | 'unapprove' | 'remove' | 'start' | 'back'; key: string }
+  /** With `only` it goes to the archive, whatever else should happen then. */
+  | { do: 'accept'; key: string; only?: boolean }
   /** The message goes out once the task is started, by the user or in auto mode. Until then `unsend` takes it back. */
   | { do: 'reply'; key: string; message: string }
   | { do: 'unsend'; key: string }
@@ -175,6 +190,8 @@ export type Ask =
   | { do: 'auto'; on: boolean }
   /** How many agents may work at the same time. */
   | { do: 'limit'; to: number }
+  /** What happens once a task is accepted, from now on. Like the user's buttons it is never read from the project. */
+  | { do: 'onAccept'; how: OnAccept; prompt?: string }
   /** Looks again which tasks depend on each other, after that has failed. */
   | { do: 'compare' }
   /** Removing a category removes its tasks as well. */

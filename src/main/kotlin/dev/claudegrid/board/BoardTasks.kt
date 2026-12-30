@@ -37,6 +37,7 @@ import dev.claudegrid.session.Slides
 import dev.claudegrid.session.WorkerSpec
 import dev.claudegrid.state.BoardTaskState
 import dev.claudegrid.state.ClaudeGridState
+import dev.claudegrid.state.OnAccept
 import java.awt.Color
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -206,6 +207,9 @@ class BoardTasks(private val project: Project) : Disposable {
     /** An approval in the file alone does not count: a repository must not be able to start an agent. */
     private fun approvedHere(task: ListedTask) = task.state == TaskState.READY && remembered(task)?.approved == task.fingerprint
 
+    /** An agent on this computer was given [task] as it is now. */
+    private fun begunHere(task: ListedTask) = remembered(task)?.let { it.session != null && it.started == task.fingerprint } == true
+
     // --- Agents ---
 
     /** What is known about the last session of a task, open or closed. */
@@ -331,6 +335,9 @@ class BoardTasks(private val project: Project) : Disposable {
     private fun follow() {
         class News(val key: String, val state: TaskState, val notes: List<String>, val reported: Long, val arrived: Boolean = false)
 
+        /** What the user has accepted, once its agent is through with the rest. */
+        val finished = mutableListOf<ListedTask>()
+
         val list = known?.takeIf { it.problem == null }?.list ?: return
         val news = onEdt {
             // An agent that ends together with the IDE has not come to anything.
@@ -340,9 +347,14 @@ class BoardTasks(private val project: Project) : Disposable {
                 if (task.state == TaskState.DONE) return@mapNotNull null
                 if (task.state !in begun) {
                     // Somebody has decided it in the file. The session stays, but it is no longer about this task.
-                    if (remembered.started == task.fingerprint) remember(task) { session = null }
+                    if (remembered.started == task.fingerprint) remember(task) {
+                        session = null
+                        accepted = null
+                    }
                     // Whoever goes on with it reads there what was to be sent.
-                    return@mapNotNull remembered.message?.let { News(task.key, task.state, listOf("sent back: ${BoardPrompts.line(it)}"), remembered.noted) }
+                    return@mapNotNull remembered.message?.let { message ->
+                        News(task.key, task.state, listOfNotNull("sent back: ${BoardPrompts.line(message)}".takeIf { remembered.accepted == null }), remembered.noted)
+                    }
                 }
                 val agent = agentOf(task) ?: return@mapNotNull null
                 agent.session?.let(::settlesAt)?.let(::lookAgain)
@@ -361,14 +373,18 @@ class BoardTasks(private val project: Project) : Disposable {
                     stopped -> "stopped: ${whyStopped(agent)}"
                     else -> null
                 }
-                val notes = listOfNotNull(arrived?.let { "sent back: ${BoardPrompts.short(it)}" }, note)
+                val notes = listOfNotNull(arrived?.let { noteFor(it, remembered.accepted) }, note)
+                if (remembered.accepted != null && (remembered.message == null || arrived != null) && state == TaskState.CHECK && agent.report != null) {
+                    finished += task
+                    return@mapNotNull News(task.key, TaskState.DONE, notes, 0)
+                }
                 if (state == task.state && notes.isEmpty()) null else News(task.key, state, notes, report?.at ?: remembered.noted, arrived != null)
             }
         }
         if (news.isEmpty()) return
         change { now ->
             news.fold(now) { changed, new ->
-                val task = changed.tasks.find { it.key == new.key && (it.state in begun) == (new.state in begun) } ?: return@fold changed
+                val task = changed.tasks.find { it.key == new.key && (it.state in begun) == (new.state in begun || new.state == TaskState.DONE) } ?: return@fold changed
                 changed.replace(task, task.copy(state = new.state, notes = task.notes + new.notes.map { "${today()}, $it" }))
             }
         }
@@ -380,7 +396,12 @@ class BoardTasks(private val project: Project) : Disposable {
                         message = null
                         sending = false
                     }
+                    if (new.state !in begun) accepted = null
                 }
+            }
+            for (task in finished) if (known?.list?.tasks?.none { it.key == task.key } == true) {
+                // The user may have gone on in its pane by hand.
+                fileAway(task, close = sessionOf(task)?.let(manager.userIsIn) != true)
             }
             publish()
         }
@@ -445,6 +466,13 @@ class BoardTasks(private val project: Project) : Disposable {
     }
 
     private fun sentBack(message: String) = "${today()}, sent back: ${BoardPrompts.line(message)}"
+
+    /** Whether [message] is what the agent of an [accepted] task gets, and nothing the user has written about it. */
+    private fun isLastStep(message: String, accepted: OnAccept?) = accepted != null && message == BoardPrompts.accepted(accepted, board.onAcceptPrompt)
+
+    /** What the list says about a [message]. */
+    private fun noteFor(message: String, accepted: OnAccept?): String =
+        if (accepted != null && isLastStep(message, accepted)) BoardPrompts.finishing(accepted, board.onAcceptPrompt) else "sent back: ${BoardPrompts.short(message)}"
 
     /** The task auto mode starts next, or null if there is none or no agent is free. On the EDT. */
     private fun next(list: TaskList): ListedTask? {
@@ -530,8 +558,10 @@ class BoardTasks(private val project: Project) : Disposable {
         }
     }
 
-    /** What a task can depend on. What is reported is there already. */
-    private fun open(list: TaskList) = list.tasks.filter { task -> task.number != null && shown(task).let { it != null && it != Shown.IDEA && it != Shown.CHECK } }
+    /** What a task can depend on. What is reported is there already, unless it waits in a pull request. */
+    private fun open(list: TaskList) = list.tasks.filter { task ->
+        task.number != null && shown(task).let { it != null && it != Shown.IDEA && (it != Shown.CHECK || board.onAccept == OnAccept.MERGE) }
+    }
 
     private fun compareSoon() {
         // Once there is an answer, it is looked again.
@@ -687,16 +717,7 @@ class BoardTasks(private val project: Project) : Disposable {
                 onEdt { forget(task) }
             }
             "start" -> start(ask)
-            "accept" -> {
-                val task = changeTask(ask, setOf(Shown.CHECK, Shown.STUCK), "There is nothing to accept yet.") { list, task ->
-                    list.replace(task, task.copy(state = TaskState.DONE))
-                }
-                onEdt {
-                    letGo(task, evenIfBusy = false)
-                    remembered(task)?.session?.let(manager::dropSlides)
-                    forget(task)
-                }
-            }
+            "accept" -> accept(ask)
             "back" -> putBack(ask)
             "move" -> onEdt {
                 val list = checkNotNull(known).list
@@ -716,9 +737,18 @@ class BoardTasks(private val project: Project) : Disposable {
                 remember(task) {
                     message = null
                     sending = false
+                    accepted = null
                 }
             }
             "answer" -> answer(ask)
+            "onAccept" -> onEdt {
+                val how = OnAccept.entries.find { it.name.equals(word("how"), ignoreCase = true) } ?: throw BoardProblem("The board cannot do that yet.")
+                val prompt = ask.string("prompt")?.let { limited(it).trim() } ?: board.onAcceptPrompt
+                if (how == OnAccept.OWN && prompt.isEmpty()) throw BoardProblem("Write down first what its agent should do.")
+                board.onAcceptPrompt = prompt
+                board.onAccept = how
+                ClaudeGridState.saveSoon(project)
+            }
             "auto" -> onEdt {
                 board.auto = ask["on"]?.asBoolean == true
                 whyAutoOff = null
@@ -813,7 +843,8 @@ class BoardTasks(private val project: Project) : Disposable {
         val open = onEdt {
             list.tasks.filter { it.key != task.key && it.number != null && reached(it) == Shown.STUCK }.map { it to said(it, Shown.STUCK, agentOf(it)).orEmpty() }
         }
-        val prompt = BoardPrompts.start(task, BoardPrompts.Around(list.place(task.place)?.note.orEmpty(), instructions, report, meanwhile, basis, open), said)
+        val onAccept = onEdt { board.onAccept }
+        val prompt = BoardPrompts.start(task, BoardPrompts.Around(list.place(task.place)?.note.orEmpty(), instructions, report, meanwhile, basis, open, onAccept), said)
         onEdt { link(task, manager.createWorker(WorkerSpec(BOARD_OWNER, BoardPrompts.title(task), prompt))) }
     }
 
@@ -854,7 +885,7 @@ class BoardTasks(private val project: Project) : Disposable {
             working = onEdt { sessionOf(task)?.status?.active == true }
             // Whoever goes on with it has to know that there may be something half done.
             val note = "${today()}, stopped: the user has stopped it before it was done".takeIf { working }
-            val message = onEdt { remembered(task)?.message }?.let(::sentBack)
+            val message = onEdt { remembered(task)?.takeIf { it.accepted == null }?.message }?.let(::sentBack)
             list.replace(task, task.copy(state = TaskState.READY, notes = task.notes + listOfNotNull(note, message)))
         }
         onEdt {
@@ -863,6 +894,7 @@ class BoardTasks(private val project: Project) : Disposable {
                 session = null
                 message = null
                 sending = false
+                accepted = null
             }
             queue.prepend(checkNotNull(known).list, task.number.toString())
         }
@@ -877,8 +909,48 @@ class BoardTasks(private val project: Project) : Disposable {
         if (evenIfBusy || !session.status.active) manager.close(session, focusNext = false, notify = false)
     }
 
-    /** Sends a task back to the approved ones. No agent hears of it before the user starts it, or auto mode does. */
-    private fun reply(ask: JsonObject, wanted: String, expected: Set<Shown> = setOf(Shown.CHECK, Shown.STUCK)) {
+    /**
+     * Takes a task to the archive, or first lets its agent do what is left ([BoardManager.onAccept]): then it goes there once that
+     * is reported as done ([follow]). With `only` the user wants no more of that.
+     */
+    private fun accept(ask: JsonObject) {
+        val (next, prompt) = onEdt { board.onAccept to board.onAcceptPrompt }
+        val message = if (ask["only"]?.asBoolean == true) null else BoardPrompts.accepted(next, prompt)
+        var goesOn = false
+        val task = changeTask(ask, setOf(Shown.CHECK, Shown.STUCK), "There is nothing to accept yet.") { list, task ->
+            // One that is only finished in the file, which may come from a repository, must not start an agent.
+            goesOn = message != null && onEdt { begunHere(task) }
+            if (goesOn) list else list.replace(task, task.copy(state = TaskState.DONE))
+        }
+        if (message == null || !goesOn) return onEdt { fileAway(task) }
+        onEdt { keep(task, message, next) }
+        // Otherwise it waits like one that was sent back.
+        if (onEdt { manager.freeWorkers > 0 && (!board.auto || nextToSend(checkNotNull(known).list)?.key == task.key) }) deliver(task)
+    }
+
+    /** Lets go of a [task] that is in the archive by now. */
+    private fun fileAway(task: ListedTask, close: Boolean = true) {
+        if (close) letGo(task, evenIfBusy = false)
+        remembered(task)?.session?.let(manager::dropSlides)
+        forget(task)
+    }
+
+    /** Keeps a [message] until the agent of [task] has it. With [accepted] the task goes to the archive once that is done. */
+    private fun keep(task: ListedTask, message: String, accepted: OnAccept?) {
+        val last = memory.boardTasks.maxOfOrNull { it.messageAt } ?: 0
+        remember(task) {
+            this.message = message
+            this.accepted = accepted
+            sending = false
+            messageAt = maxOf(System.currentTimeMillis(), last + 1)
+        }
+    }
+
+    /**
+     * Sends a task back to the approved ones. No agent hears of it before the user starts it, or auto mode does. One that was
+     * accepted no longer is, because it may change once more, unless this only [answers] what its agent has asked about the rest.
+     */
+    private fun reply(ask: JsonObject, wanted: String, expected: Set<Shown> = setOf(Shown.CHECK, Shown.STUCK), answers: Boolean = false) {
         val message = limited(wanted).trim()
         if (message.isEmpty()) throw BoardProblem("Write what is missing first.")
         lateinit var sent: ListedTask
@@ -887,28 +959,24 @@ class BoardTasks(private val project: Project) : Disposable {
             sent = task.copy(number = task.number ?: nextNumber(list))
             list.replace(task, sent)
         }
-        onEdt {
-            val last = memory.boardTasks.maxOfOrNull { it.messageAt } ?: 0
-            remember(sent) {
-                this.message = message
-                sending = false
-                messageAt = maxOf(System.currentTimeMillis(), last + 1)
-            }
-        }
+        onEdt { keep(sent, message, remembered(sent)?.accepted?.takeIf { answers }) }
     }
 
     /** Gives an agent what the user has sent back. The list says so once Claude has confirmed that, see [follow]. */
     private fun deliver(task: ListedTask) {
         val (message, said) = onEdt { remembered(task)?.message to agentOf(task)?.report?.summary }
         if (message == null) return
+        val accepted = onEdt { remembered(task)?.accepted }
         // The agent may have forgotten how the project wants its reports by now.
         val report = checkNotNull(known).settings.report.takeIf { Files.isRegularFile(it) }?.let { FileUtil.toSystemIndependentName(root?.relativize(it).toString()) }
         val confirms = confirms(message)
-        if (onEdt { send(task, message, report, confirms) }) return
+        val now = if (accepted != null) BoardPrompts.lastSteps(message, reopened = false) else BoardPrompts.message(message, report)
+        val reopened = if (accepted != null) BoardPrompts.lastSteps(message, reopened = true) else BoardPrompts.reopened(message, report)
+        if (onEdt { send(task, now, reopened, confirms) }) return
         // No session knows the task any more, so a new agent gets the message with it.
-        val sent = task.copy(state = TaskState.WORKING, notes = task.notes + sentBack(BoardPrompts.short(message)))
+        val sent = task.copy(state = TaskState.WORKING, notes = task.notes + "${today()}, ${onEdt { noteFor(message, accepted) }}")
         change { list -> list.tasks.find { it.number == task.number }?.let { list.replace(it, sent) } ?: list }
-        startAgent(sent.copy(notes = task.notes + "${today()}, sent back: $message"), task, said)
+        startAgent(sent.copy(notes = task.notes + "${today()}, ${if (accepted != null) "accepted" else "sent back"}: $message"), task, said)
     }
 
     /** Whether Claude confirms [message]. It does for skills, but not for what Claude Code carries out itself. Other commands are not known here. */
@@ -918,11 +986,11 @@ class BoardTasks(private val project: Project) : Disposable {
         return root?.let { folder -> Skills.of(folder, Skills.home).any { it.name == name } } == true
     }
 
-    /** Gives [message] to the session that knows the task, also after it was closed. False if there is none that can take it. */
-    private fun send(task: ListedTask, message: String, report: String?, confirms: Boolean): Boolean {
+    /** Gives [message] to the session that knows the task, or [reopened] after it was closed. False if there is none that can take it. */
+    private fun send(task: ListedTask, message: String, reopened: String, confirms: Boolean): Boolean {
         val id = remembered(task)?.session ?: return false
         sessionOf(task)?.let { session ->
-            if (manager.sendPrompt(session, BoardPrompts.message(message, report), BoardPrompts.reopened(message, report), confirms)) {
+            if (manager.sendPrompt(session, message, reopened, confirms)) {
                 return true.also { handOver(task) }
             }
             // Its pane is there, but Claude is not: it was ended there, or the IDE was restarted.
@@ -930,7 +998,7 @@ class BoardTasks(private val project: Project) : Disposable {
         }
         val closed = manager.closedSessions.find { it.id == id } ?: return false
         if (manager.whyNotReopen(closed) != null) return false
-        manager.reopenAsWorker(id, BOARD_OWNER, BoardPrompts.reopened(message, report), confirms) ?: return false
+        manager.reopenAsWorker(id, BOARD_OWNER, reopened, confirms) ?: return false
         return true.also { handOver(task) }
     }
 
@@ -943,7 +1011,7 @@ class BoardTasks(private val project: Project) : Disposable {
         // It was set aside, so nobody waits for the answer. It goes out like any other message, and the agent may still be about to stop.
         val message = onEdt { list.tasks.find { it.key == key }?.let(::agentOf)?.asked?.let { BoardPrompts.answers(it, answers) } }
             ?: throw BoardProblem("Its question is back in its pane. Answer it there.")
-        reply(ask, message, setOf(Shown.WORKING, Shown.CHECK, Shown.STUCK))
+        reply(ask, message, setOf(Shown.WORKING, Shown.CHECK, Shown.STUCK), answers = true)
     }
 
     // --- For the page and the panes. On the EDT. ---
@@ -998,6 +1066,10 @@ class BoardTasks(private val project: Project) : Disposable {
                 addProperty("most", ClaudeGridState.MAX_PARALLEL)
             })
             addProperty("auto", board.auto)
+            add("onAccept", JsonObject().apply {
+                addProperty("how", board.onAccept.name.lowercase())
+                addProperty("prompt", board.onAcceptPrompt)
+            })
             whyAutoOff?.let { addProperty("autoOff", it) }
             if (comparing != null || toCompare.isNotEmpty()) addProperty("comparing", true)
             else whyNotCompared?.takeIf { board.linking && order.any { notCompared[it.key] == it.fingerprint } }?.let { addProperty("notCompared", it) }
@@ -1017,9 +1089,11 @@ class BoardTasks(private val project: Project) : Disposable {
         val session = agent?.session
         if (session != null) addProperty("pane", true)
         if (task.state in begun) remembered(task)?.let { remembered ->
+            remembered.accepted?.let { addProperty("accepted", it.name.lowercase()) }
             val message = remembered.message?.takeIf { session?.delivery?.pending != true } ?: return@let
             add("sent", JsonObject().apply {
-                addProperty("message", message)
+                // The page has its own words for what the user has not written.
+                if (!isLastStep(message, remembered.accepted)) addProperty("message", message)
                 addProperty("at", remembered.messageAt)
                 whyLost(task, agent)?.let { addProperty("lost", it) }
             })
@@ -1042,6 +1116,7 @@ class BoardTasks(private val project: Project) : Disposable {
             }
             Shown.CHECK, Shown.STUCK -> {
                 addProperty("said", said(task, shown, agent))
+                if (!begunHere(task)) addProperty("elsewhere", true)
                 agent?.report?.slides?.let { add("slides", picture(it)) }
                 if (shown == Shown.STUCK) (agent?.asked?.get("questions") as? JsonArray)?.let {
                     add("questions", it)

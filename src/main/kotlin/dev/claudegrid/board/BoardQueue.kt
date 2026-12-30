@@ -3,6 +3,7 @@ package dev.claudegrid.board
 import dev.claudegrid.board.BoardTasks.Shown
 import dev.claudegrid.state.BoardLinkState
 import dev.claudegrid.state.GridState
+import dev.claudegrid.state.OnAccept
 
 /**
  * The approved tasks in the order in which they are to start: the order of the user, except that a task pulls up what it
@@ -46,7 +47,8 @@ internal class BoardQueue(private val memory: () -> GridState, private val shown
             val now = shown(other)
             when {
                 // Once it is reported the work is there, whether the user has looked at it or not. One that was sent back is to change again.
-                !link.apart -> Tie(link, other, holds = true).takeIf { now in OPEN }
+                // What is in a pull request is only there once the user has accepted that.
+                !link.apart -> Tie(link, other, holds = true).takeIf { now in OPEN || now == Shown.CHECK && memory().boardOnAccept == OnAccept.MERGE }
                 now in AT_WORK -> Tie(link, other, holds = true)
                 // Said only once, at the one that comes later.
                 memory().maxParallel > 1 && now == Shown.READY && comesBefore(other, task, queue) -> Tie(link, other, holds = false)

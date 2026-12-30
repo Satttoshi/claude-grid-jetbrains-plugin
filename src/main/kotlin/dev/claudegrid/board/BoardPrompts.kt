@@ -3,6 +3,7 @@ package dev.claudegrid.board
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import dev.claudegrid.api.string
+import dev.claudegrid.state.OnAccept
 
 /** What the agents of the board are told. */
 internal object BoardPrompts {
@@ -20,6 +21,8 @@ internal object BoardPrompts {
         val basis: List<ListedTask> = emptyList(),
         /** Tasks that were begun and wait for the user, with what their agents have said last. */
         val open: List<Pair<ListedTask, String>> = emptyList(),
+        /** What happens once the user accepts it, which decides where an agent leaves its changes. */
+        val onAccept: OnAccept = OnAccept.ARCHIVE,
     )
 
     /** For a new session. [said] is what the last agent has reported, in full. */
@@ -28,7 +31,9 @@ internal object BoardPrompts {
         around.note.ifBlank { null }?.let { "What the user says about everything in \"${task.place}\":\n\n$it" },
         "<task>\n${task.text}\n</task>",
         around.basis.takeIf { it.isNotEmpty() }?.let { others ->
-            "It probably builds on what other agents have just finished. The user has not looked at that yet, so see for yourself what is there (`git log`, `git status`):\n\n" +
+            "It probably builds on what other agents have just finished. The user has not looked at that yet, so " +
+                (if (around.onAccept == OnAccept.MERGE) "it waits in pull requests that are not merged. If you need it, start your branch from theirs, and say so in your pull request and in your report"
+                else "see for yourself what is there (`git log`, `git status`)") + ":\n\n" +
                 others.joinToString("\n") { "- Task ${it.number} (${it.place}): ${it.title}" }
         },
         task.notes.takeIf { it.isNotEmpty() }?.let { notes ->
@@ -50,9 +55,8 @@ internal object BoardPrompts {
         - If a decision is the user's and you cannot go on without it, ask with your question tool: the user gets it on the board. Give choices and say which one you recommend. Ask before you have changed much. If the user is away, Claude Grid turns the question down after a while and tells you how to go on.
         - If the task changes something that can be seen or heard, keep how it was before you change it (a picture, a copy of the sound), outside of the project or where it is ignored. Your report can show both.
         - Check your work the way the project does it, and look at the result yourself before you call it done.
-        - Commit only if the project's instructions say so, and then only your own changes.
         - Do not change the task list or its archive. The board does that.
-        """.trimIndent() + around.meanwhile.takeIf { it.isNotEmpty() }?.let { others ->
+        """.trimIndent() + "\n" + handIn(task, around.onAccept) + around.meanwhile.takeIf { it.isNotEmpty() }?.let { others ->
             "\n- Other agents work in the same folder right now. Leave their files alone, and do not take their changes for mistakes:\n" +
                 others.joinToString("\n") { "  - Task ${it.number} (${it.place}): ${it.title}" }
         }.orEmpty(),
@@ -70,6 +74,56 @@ internal object BoardPrompts {
         """.trimIndent(),
         around.report.ifBlank { null }?.let { "What this project wants its reports to be like. Where it differs from the lines above, it counts:\n\n$it" },
     )
+
+    /** Where an agent leaves its changes for the user to look at. */
+    private fun handIn(task: ListedTask, onAccept: OnAccept): String = when (onAccept) {
+        OnAccept.COMMIT ->
+            "- Do not commit: once the user has accepted your work, you are asked to. Until then keep in mind which changes are yours, since others may work in the same files. " +
+                "Only if the task itself says something else about commits, that counts."
+        OnAccept.MERGE -> """
+            - Hand your work in as a pull request of its own, which is merged once the user has accepted it. They have asked for that, so you may push its branch and open it without asking again:
+              - Do not switch the branch of this folder and change nothing in it, since the user and other agents use it. Fetch, then make a worktree with a new branch that starts from the remote's main branch: `git worktree add .claude/worktrees/task-${task.number} -b <branch> origin/main`, with the names this project uses. If git does not ignore `.claude/worktrees/`, add it to `.git/info/exclude`. Work and test only there.
+              - Commit there, push the branch and open the pull request before you report that you are done. When the task is sent back, go on in the same one.
+              - Give the address of the pull request in your report, and say how to try the result from the worktree.
+              - Do not merge. You are asked to once the user has accepted it.
+              - If the task or the project's instructions want it differently, for example a commit right on the main branch, that counts. Without changes to files there is no pull request.
+        """.trimIndent()
+        OnAccept.ARCHIVE, OnAccept.OWN -> "- Commit only if the project's instructions say so, and then only your own changes."
+    }
+
+    /** What the agent of a task gets once the user has accepted it; null if nothing is left to do. [own] is the prompt of the user. */
+    fun accepted(onAccept: OnAccept, own: String): String? = when (onAccept) {
+        OnAccept.ARCHIVE -> null
+        OnAccept.COMMIT -> """
+            The user has accepted your work. Commit it now, on the branch it is on, by the project's rules for commits.
+
+            - Only your own changes. Others may have changed the same files since: leave theirs out, and if the two cannot be told apart, commit nothing and report blocked.
+            - Do not push, unless the project's instructions say so.
+            - If all of it is committed already, there is nothing left to do.
+        """.trimIndent()
+        OnAccept.MERGE -> """
+            The user has accepted your work. Merge its pull request now; this is their permission for it.
+
+            - If there is none yet, bring your own changes into one first. If your work is on the main branch already, there is nothing left to do.
+            - Bring it up to date with the branch it goes into if it has to be, and wait until its checks have passed. Solve a conflict if it is clear what both sides want, and check your work again after that. Otherwise, or if a check fails and you cannot put that right, do not merge and report blocked.
+            - Merge it the way the project's instructions say. If they say nothing, squash it into one commit.
+            - Then tidy up: delete its branch, there and here, and remove your worktree, unless something in it is not committed. If the project folder is on the branch it went into, bring that up to date with `git pull --ff-only`, but only if git does it without touching changes that are not committed.
+        """.trimIndent()
+        OnAccept.OWN -> own.ifBlank { null }?.let { if (it.startsWith("/")) it else "The user has accepted your work. What they want you to do now:\n\n$it" }
+    }
+
+    /** The same in a few words, for the list. */
+    fun finishing(onAccept: OnAccept, own: String): String = "finishing: " + when (onAccept) {
+        OnAccept.COMMIT -> "its agent commits the changes"
+        OnAccept.MERGE -> "its agent merges the pull request"
+        OnAccept.ARCHIVE, OnAccept.OWN -> short(own)
+    }
+
+    /** Around a [message] to an agent whose work was accepted. */
+    fun lastSteps(message: String, reopened: Boolean): String = if (message.startsWith("/")) message else
+        "${if (reopened) "This session was closed and is open again. Files may have changed since.\n\n" else ""}$message\n\n" +
+            "When that is done, report again with report_result: in one or two sentences what you have done, without slides. The task goes to the archive then, " +
+            "and the user does not look at it again. So if something did not work, or the result is no longer what they have accepted, report blocked and say what you need from them."
 
     /**
      * For the session that has worked on the task before and is still there. [report] is the file with what the project wants its

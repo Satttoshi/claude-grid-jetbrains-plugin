@@ -40,10 +40,10 @@ function Tile({ slide: { show } }: { slide: Slide }) {
 
 /**
  * The slides of a task on top of everything, one at a time. The [children] are the field for a message to the agent. Without
- * [accept] there is nothing to accept yet.
+ * [accept] there is nothing to accept yet; [means] says what happens then.
  */
-export function Slides({ task, at: wanted, go, seen, close, accept, children }: {
-  task: Task; at: number; go: (at: number) => void; seen: boolean; close: () => void; accept: (() => void) | undefined; children: ReactNode;
+export function Slides({ task, at: wanted, go, seen, close, accept, means, children }: {
+  task: Task; at: number; go: (at: number) => void; seen: boolean; close: () => void; accept: (() => void) | undefined; means: string; children: ReactNode;
 }) {
   const { mode, setMode, tell } = useBoard();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -115,7 +115,7 @@ export function Slides({ task, at: wanted, go, seen, close, accept, children }: 
           <div className="buttons">
             {task.pane && <Button className="bare" onClick={() => { close(); tell({ do: 'show', key: task.key, focus: true }); }}>Go to its pane</Button>}
             <Button onClick={() => setMode('reply')}>{accept ? 'Send back' : 'Answer'}</Button>
-            {accept && <Button main onClick={(event) => { if (event.detail < 2) accept(); }}>Accept</Button>}
+            {accept && <Button main onClick={(event) => { if (event.detail < 2) accept(); }} {...tip('Accept', means)}>Accept</Button>}
           </div>
         )}
       </footer>

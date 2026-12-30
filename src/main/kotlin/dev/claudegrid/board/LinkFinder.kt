@@ -134,6 +134,7 @@ internal object LinkFinder {
     private val STATES = mapOf(
         BoardTasks.Shown.READY to "approved", BoardTasks.Shown.WORKING to "an agent is working on it", BoardTasks.Shown.ASK to "an agent is working on it",
         BoardTasks.Shown.STUCK to "begun, but stuck", BoardTasks.Shown.SENT to "begun, and will be changed again",
+        BoardTasks.Shown.CHECK to "finished, but its pull request is not merged yet",
     )
 
     private val TASK = """

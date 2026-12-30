@@ -12,6 +12,21 @@ import com.intellij.openapi.project.Project
 
 enum class LayoutMode { COLUMNS, ROWS, GRID }
 
+/** What happens once the user accepts a task of the board. */
+enum class OnAccept {
+    /** It goes to the archive, and that is all. */
+    ARCHIVE,
+
+    /** Its agent commits its changes. */
+    COMMIT,
+
+    /** Agents work in a worktree of their own and open a pull request, which is merged then. */
+    MERGE,
+
+    /** Its agent gets a prompt of the user. */
+    OWN,
+}
+
 class SessionState : BaseState() {
     var id by string()
     var name by string()
@@ -91,6 +106,10 @@ class GridState : BaseState() {
     var boardLinks by list<BoardLinkState>()
     /** Claude looks for that whenever a task is approved. */
     var boardLinking by property(true)
+    /** What happens once the user accepts a task. */
+    var boardOnAccept by enum(OnAccept.ARCHIVE)
+    /** What the agent gets then with [OnAccept.OWN]. */
+    var boardOnAcceptPrompt by string()
     /** The buttons the user has made for finished tasks. */
     var boardButtons by list<BoardButtonState>()
 }
@@ -116,6 +135,8 @@ class BoardTaskState : BaseState() {
     var messageAt by property(0L)
     /** The message was given to the session. It is kept until Claude has confirmed that. */
     var sending by property(false)
+    /** The user has accepted it, and this is what its agent does before it goes to the archive. */
+    var accepted by enum<OnAccept>()
     /** The fingerprint of the text that Claude has compared with the other tasks since it was approved. */
     var compared by string()
 }

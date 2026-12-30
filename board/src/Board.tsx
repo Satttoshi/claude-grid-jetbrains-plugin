@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import type { BoardState, Bridge, Look, OwnButton, Skill, Task, TaskAsk } from './bridge';
+import type { BoardState, Bridge, Look, OnAccept, OwnButton, Skill, Task, TaskAsk } from './bridge';
+import { AcceptMenu, acceptMeans } from './Accept';
 import { Glide, LEAVE_TIME } from './Glide';
 import { useDrag } from './drag';
 import { Field } from './Field';
@@ -23,12 +24,12 @@ const SETTLE_TIME = 600;
 const DRAFT_TIME = 400;
 
 /** What is shown before the plugin has answered. An accepted task stays until it has slid away, so its place is kept. */
-interface Patch { task: Task; state: Shown; at: number }
+interface Patch { task: Task; state: Shown; at: number; accepted: OnAccept | undefined }
 
 interface Entry { task: Task; state: Shown }
 
 /** Until the list was read. */
-const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0, most: 0 }, auto: false, done: 0 };
+const NOTHING: BoardState = { tasks: [], places: [], agents: { active: 0, limit: 0, most: 0 }, auto: false, onAccept: { how: 'archive', prompt: '' }, done: 0 };
 
 /**
  * What was sent back goes on before anything new, the oldest first. Then the approved ones in their order, `moved` if the
@@ -43,7 +44,10 @@ function turn({ task, state }: Entry, moved: string[] | null) {
 }
 
 function arrange(tasks: Task[], patches: Record<string, Patch>, moved: string[] | null) {
-  const entries: Entry[] = tasks.map((task) => ({ task, state: patches[task.key]?.state ?? task.state }));
+  const entries: Entry[] = tasks.map((task) => {
+    const { state = task.state, accepted } = patches[task.key] ?? {};
+    return { task: accepted ? { ...task, accepted } : task, state };
+  });
   return GROUPS.map(({ name, states }) => {
     const here = entries.filter(({ state }) => states.includes(state)).map((entry) => ({ entry, turn: turn(entry, moved) }))
       .sort((one, other) => one.turn[0] - other.turn[0] || one.turn[1] - other.turn[1]).map(({ entry }) => entry);
@@ -140,7 +144,8 @@ export function Board({ bridge }: { bridge: Bridge }) {
     const at = group?.entries.findIndex(({ task }) => task.key === key) ?? 0;
     const task = group?.entries[at]?.task;
     setTroubles((all) => without(all, key));
-    if (as && task) setPatches((all) => ({ ...all, [key]: { task, state: as, at } }));
+    const accepted = ask.do === 'accept' && as === 'working' ? now.current.state.onAccept.how : undefined;
+    if (as && task) setPatches((all) => ({ ...all, [key]: { task, state: as, at, accepted } }));
     const leaves = sleep(as === 'leaving' ? LEAVE_TIME - 20 : 0);
     const answer = await bridge.ask({ ...ask, seen: task?.seen ?? '' });
     if (answer.ok) {
@@ -176,8 +181,9 @@ export function Board({ bridge }: { bridge: Bridge }) {
         const byKey = titleButton(key) === document.activeElement;
         choose(byKey ? next : null);
         if (byKey && next) titleButton(next)?.focus({ preventScroll: true });
-        setNews('Accepted');
-        void act({ do: 'accept', key }, 'leaving');
+        const goesOn = now.current.state.onAccept.how !== 'archive' && !task.elsewhere;
+        setNews(goesOn ? 'Accepted. Its agent does the rest.' : 'Accepted');
+        void act({ do: 'accept', key }, goesOn ? 'working' : 'leaving');
       }
     }
   }, [act, bridge, choose]);
@@ -205,10 +211,12 @@ export function Board({ bridge }: { bridge: Bridge }) {
   const drag = useDrag(ready, still, move);
 
   const takeBack = useCallback(({ key, sent }: Task) => {
+    // It was accepted, and there is no text to go on writing.
+    if (!sent?.message) return void act({ do: 'unsend', key });
     const name = `reply ${key}`;
     const edits = (on: boolean) => setModes((all) => (on ? { ...all, [key]: 'reply' } : without(all, key)));
     // Before the plugin answers: the field that shows the text then reads it only once.
-    drafts.writeDraft(name, sent?.message ?? '');
+    drafts.writeDraft(name, sent.message);
     edits(true);
     void act({ do: 'unsend', key }).then((ok) => {
       if (ok) return;
@@ -246,8 +254,8 @@ export function Board({ bridge }: { bridge: Bridge }) {
   useEffect(() => bridge.tell({ do: 'present', on: presenting }), [bridge, presenting]);
 
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, counts: count(state.tasks), named: new Set(state.tasks.flatMap(({ links }) => links?.map(({ number }) => number) ?? [])), placeOf: (key) => order.split('\n').indexOf(key) + 1, hint: setHinted, auto: state.auto, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, ...drafts }),
-    [state.places, state.tasks, order, state.auto, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, bridge, drafts],
+    () => ({ places: state.places, counts: count(state.tasks), named: new Set(state.tasks.flatMap(({ links }) => links?.map(({ number }) => number) ?? [])), placeOf: (key) => order.split('\n').indexOf(key) + 1, hint: setHinted, auto: state.auto, onAccept: state.onAccept, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, ...drafts }),
+    [state.places, state.tasks, order, state.auto, state.onAccept, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, bridge, drafts],
   );
 
   /** With Alt and an arrow the chosen task moves among the approved ones. */
@@ -327,7 +335,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
         {presented && shown && (
           <Slides
             key={shown.task.key} task={shown.task} at={presented.at} go={(at) => setPresented({ ...presented, at })} seen={seen}
-            close={() => setPresented(null)} accept={shown.state === 'check' ? () => step(shown.task, shown.state) : undefined}
+            close={() => setPresented(null)} accept={shown.state === 'check' ? () => step(shown.task, shown.state) : undefined} means={acceptMeans(shown.task, state.onAccept.how)}
           >
             <Reply task={shown.task} hint={HINTS[shown.state === 'check' ? 'check' : 'stuck']} />
           </Slides>
@@ -369,6 +377,7 @@ function Bar({ state, limit, setAuto, setLimit }: { state: BoardState; limit: nu
           />
         </span>
       </div>
+      <AcceptMenu />
     </header>
   );
 }
