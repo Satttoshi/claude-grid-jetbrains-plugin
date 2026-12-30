@@ -24,13 +24,15 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 
 ## Versions
 
+**Every push gets a new version.** Bump once before pushing, for all commits since the last `chore(release)` commit, also if they are only docs, tests or build changes. If the user has said not to bump, tell them before the push that a version is due.
+
 The version is `pluginVersion` in `gradle.properties` (`major.minor.patch`). What has changed since the last `chore(release)` commit decides which part goes up:
 
-- **Patch** (1.2.0 → 1.2.1): only fixes and other small changes, nothing new for the user.
+- **Patch** (1.2.0 → 1.2.1): everything without a new feature: fixes, docs, tests, build and other small changes.
 - **Minor** (1.2.1 → 1.3.0): at least one new feature. Fixes in the same release do not count extra.
 - **Major** (1.3.0 → 2.0.0): only when the user explicitly asks for it, never by your own judgment, not even for a breaking change.
 
-A bump also adds a section for the new version at the top of `changeNotes` in `build.gradle.kts`, written for users. Both go into one commit of their own, `chore(release): <version>`, after the commits with the changes.
+A bump also adds a section for the new version at the top of `changeNotes` in `build.gradle.kts`, written for users. If nothing has changed for them, one line says so. Both go into one commit of their own, `chore(release): <version>`, after the commits with the changes.
 
 **Nothing is distributed without a changelog.** Versions are often bumped without being published, so a release covers every version since the last *published* one (`gh release list`), not only the newest:
 
