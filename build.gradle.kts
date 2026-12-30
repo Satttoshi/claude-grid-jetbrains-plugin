@@ -79,6 +79,16 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.4.1</h3>
+            <ul>
+              <li>Fixed: a message to an agent could get lost if something was open in its pane, for example the transcript or
+                  a picker. Its task then stayed at work forever and held up all others. Now a message only counts as sent
+                  once Claude has confirmed it. Otherwise Claude is started again in the same conversation and gets the
+                  message then, unless you are in that pane.</li>
+              <li>If a message does not arrive at all, the board says so and keeps it, also after a restart of the IDE, and
+                  the next task begins. What the agent has reported before stays until it has your message.</li>
+              <li>Agents and tools that send a message to a session can see whether it has arrived.</li>
+            </ul>
             <h3>1.4.0</h3>
             <ul>
               <li>New: a question no longer holds up all other tasks in auto mode. If you do not answer within two minutes, the
