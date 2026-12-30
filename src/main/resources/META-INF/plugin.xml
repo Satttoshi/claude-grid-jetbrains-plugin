@@ -140,6 +140,9 @@
         <action id="ClaudeGrid.EnableBoard" class="dev.claudegrid.actions.EnableBoardAction"
                 text="Task Board"
                 description="A board beside the panes: write down ideas, approve them, and follow the agents that work on them. The switch in the title bar shows it and switches it on; switched off here, it does not notify you either"/>
+        <action id="ClaudeGrid.LinkTasks" class="dev.claudegrid.actions.LinkTasksAction"
+                text="Find Tasks That Depend on Each Other"
+                description="When you approve a task, a short run of Claude that only reads compares it with the other open ones, so that the task board starts them in an order that fits. Switched off, only your own order counts"/>
         <action id="ClaudeGrid.EditReportGuide" class="dev.claudegrid.actions.EditReportGuideAction"
                 text="How Agents Report…"
                 description="Write down what the agents of the task board have to show you with a finished task in this project, such as screenshots, or sounds before and after. Opens a file in the project"/>
@@ -149,6 +152,7 @@
         </action>
         <group id="ClaudeGrid.AgentMenu">
             <reference ref="ClaudeGrid.EnableBoard"/>
+            <reference ref="ClaudeGrid.LinkTasks"/>
             <reference ref="ClaudeGrid.EditReportGuide"/>
             <separator/>
             <reference ref="ClaudeGrid.ToggleAgentControl"/>

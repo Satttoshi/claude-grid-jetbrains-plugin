@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { OwnButton, Question, Task } from './bridge';
+import type { OwnButton, Question, Task, TaskLink } from './bridge';
 import { Field } from './Field';
 import { Button, Buttons, Glyph, PlaceName, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
 import { Tiles } from './Slides';
@@ -23,34 +23,71 @@ const STEPS: Partial<Record<Shown, string>> = { idea: 'Approve', ready: 'Start',
 /** For a message to the agent. */
 export const HINTS = { check: 'What is wrong or missing?', stuck: 'Your answer, or what to try next' };
 
-export function Row({ task, state, open, trouble, point }: {
-  task: Task; state: Shown; open: boolean; trouble: string | undefined; point: (key: string | null) => void;
+const numbers = (links: TaskLink[]) => new Intl.ListFormat('en').format(links.map(({ number }) => `#${number}`));
+
+/** When auto mode starts an approved task. */
+function startOf({ held, links = [] }: Task) {
+  if (held) return held;
+  const after = links.filter(({ kind }) => kind === 'after');
+  const apart = links.filter(({ kind, holds }) => kind === 'apart' && holds);
+  if (after.length) return `Starts by itself once ${numbers(after)} ${after.length > 1 ? 'are' : 'is'} done.`;
+  if (apart.length) return `Starts by itself once no agent works on ${numbers(apart)}.`;
+  return 'Starts by itself as soon as an agent is free.';
+}
+
+/** What an approved task waits for. It can be removed: the user knows better. */
+function Ties({ task }: { task: Task }) {
+  const { act, hint } = useBoard();
+  if (!task.links) return null;
+  return (
+    <ul className="ties">
+      {task.links.map(({ kind, key, number, why }) => (
+        <li key={key} onPointerEnter={() => hint(key)} onPointerLeave={() => hint(null)}>
+          <span {...tip(
+            kind === 'after' ? `Waits for #${number}` : `Not together with #${number}`,
+            `${why ? `${why.charAt(0).toUpperCase()}${why.slice(1)}. ` : ''}Claude has found that out. ${kind === 'after' ? 'Auto mode starts it only when that one is done.' : 'Auto mode does not let two agents work on them at the same time.'}`,
+          )}>{kind === 'after' ? 'After' : 'Not together with'} #{number}{why && `: ${why}`}</span>
+          <button
+            type="button" className="untie" aria-label={kind === 'after' ? `Do not wait for #${number}` : `Allow it together with #${number}`}
+            {...tip(kind === 'after' ? 'Do not wait for it' : 'Allow both at once', 'Claude does not find it again unless one of the two texts changes.')}
+            onClick={() => { hint(null); void act({ do: 'unlink', key: task.key, other: key }); }}
+          ><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Row({ task, state, open, hinted, trouble, point }: {
+  task: Task; state: Shown; open: boolean; hinted: boolean; trouble: string | undefined; point: (key: string | null) => void;
 }) {
-  const { auto, step, toggle } = useBoard();
+  const { auto, named, placeOf, step, toggle } = useBoard();
   const title = titleOf(task.text);
   // An open question has its answers right below, so there is no step to take first.
   const inPane = state === 'ask' && !task.answerable;
   const name = open && (state === 'ask' || state === 'stuck') ? undefined : inPane ? 'Show' : STEPS[state];
   return (
     <article
-      className={`row ${state}`} data-glide={task.key} data-state={state} data-open={open ? '' : undefined}
+      className={`row ${state}`} data-glide={task.key} data-state={state} data-open={open ? '' : undefined} data-hinted={hinted ? '' : undefined}
       onPointerEnter={() => point(task.key)} onPointerLeave={() => point(null)}
     >
       <div className="head">
-        <Glyph state={state} name={NAMES[state]} means={
-          state === 'ready' && auto ? task.held ?? 'It starts by itself as soon as an agent is free.'
+        <Glyph state={state} place={state === 'ready' ? placeOf(task.key) : undefined} name={NAMES[state]} means={
+          state === 'ready' ? `${auto ? startOf(task) : MEANS.ready} Drag it to change the order.`
             : state === 'sent' && auto ? 'It goes on by itself as soon as an agent is free, before anything new.'
             : inPane ? `The agent ${task.permission ? 'asks to be allowed something' : 'has a question'}. You ${task.permission ? 'decide that' : 'answer it'} in its pane.` : MEANS[state]
         } />
         <button type="button" className="title" aria-expanded={open} onClick={() => toggle(task.key)}>
           <span className="unseen">{NAMES[state]}: </span><Rich text={title} links={false} />
         </button>
+        {task.number !== null && (state === 'ready' || named.has(task.number)) && <span className="number">#{task.number}</span>}
         {state === 'working' && task.since !== undefined && <Since time={task.since} />}
         {name && (
           // The second click of a double click would start what the first one has approved.
           <Button main={open && state === 'check'} aria-label={`${name}: ${title}`} onClick={(event) => { if (event.detail < 2) step(task, state); }}>{name}</Button>
         )}
       </div>
+      {state === 'ready' && <Ties task={task} />}
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
       <div className="body" inert={!open}>
         <div className="inner"><Body task={task} state={state} /></div>
@@ -70,7 +107,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
   if (mode === 'edit' && (state === 'idea' || state === 'ready')) return <Editor task={task} />;
   return (
     <>
-      <p className="quiet">{task.number && `#${task.number} · `}<PlaceName place={places.find(({ name }) => name === task.place)} name={task.place} /></p>
+      <p className="quiet">{task.number && state !== 'ready' && `#${task.number} · `}<PlaceName place={places.find(({ name }) => name === task.place)} name={task.place} /></p>
       {more && <p className={task.said || task.questions ? 'quiet' : ''}><Rich text={more} /></p>}
       {state === 'idea' && (
         <>
@@ -83,7 +120,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
       )}
       {state === 'ready' && (
         <>
-          <p className="quiet">{auto ? task.held ?? 'Starts by itself as soon as an agent is free.' : 'Waits until you start it.'}</p>
+          <p className="quiet">{auto ? startOf(task) : 'Waits until you start it.'}</p>
           <Buttons>
             <Button onClick={() => setMode('edit')}>Edit</Button>
             <Button onClick={() => act({ do: 'unapprove', key }, 'idea')}>Back to the ideas</Button>

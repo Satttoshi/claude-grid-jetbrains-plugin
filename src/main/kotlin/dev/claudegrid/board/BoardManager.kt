@@ -56,6 +56,13 @@ class BoardManager(private val project: Project) {
             state.boardAuto = value
         }
 
+    /** Claude looks for tasks that depend on each other. [BoardTasks.setLinking] switches it, since the order may change then. */
+    var linking: Boolean
+        get() = state.boardLinking
+        set(value) {
+            state.boardLinking = value
+        }
+
     /** The user does not want anything to move. Known once the page has asked the system; until then nothing moves either. */
     var still = true
 

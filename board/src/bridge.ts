@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 4;
+export const VERSION = 5;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
@@ -30,6 +30,20 @@ export interface Slide {
   show: Exhibit[];
 }
 
+/**
+ * What another task has to do with an approved one: it should start `after` it, or only not while an agent works on it
+ * (`apart`). Claude has found that out; the user can remove it.
+ */
+export interface TaskLink {
+  kind: 'after' | 'apart';
+  /** The other task. */
+  key: string;
+  number: number;
+  why: string;
+  /** In auto mode it does not start because of that right now. */
+  holds: boolean;
+}
+
 export interface Task {
   /** Stays the same as long as the task is there. */
   key: string;
@@ -53,6 +67,8 @@ export interface Task {
   hint?: string;
   /** Why auto mode does not start it, although it is approved. */
   held?: string;
+  /** Only for an approved one, and only as long as the other task is not done. */
+  links?: TaskLink[];
   /** What the user has sent back and no agent has got yet, and when, in milliseconds. */
   sent?: { message: string; at: number };
   /** When the agent has started, in milliseconds. */
@@ -71,6 +87,7 @@ export interface Place {
 }
 
 export interface BoardState {
+  /** Those of one state in their order: the approved ones as they are to start, all others as in the list. */
   tasks: Task[];
   places: Place[];
   agents: { active: number; limit: number };
@@ -78,6 +95,10 @@ export interface BoardState {
   auto: boolean;
   /** Why the plugin has switched that off. */
   autoOff?: string;
+  /** Claude looks which approved tasks depend on each other. Auto mode waits for that. */
+  comparing?: boolean;
+  /** Why it could not. */
+  notCompared?: string;
   done: number;
   /** Why the list or the settings of the project cannot be used. */
   problem?: string;
@@ -134,6 +155,10 @@ export type TaskAsk =
   /** The message goes out once the task is started, by the user or in auto mode. Until then `unsend` takes it back. */
   | { do: 'reply'; key: string; message: string }
   | { do: 'unsend'; key: string }
+  /** Puts an approved task in front of another one, or at the end. In front of one that it needs, that link is gone. */
+  | { do: 'move'; key: string; before: string | null }
+  /** Removes what holds it back from the `other` one. It is not found again unless one of their texts changes. */
+  | { do: 'unlink'; key: string; other: string }
   | { do: 'answer'; key: string; answers: Record<string, string> };
 
 /** Changes something; the plugin may refuse. `seen` is what was on the page. */
@@ -141,6 +166,8 @@ export type Ask =
   | (TaskAsk & { seen: string })
   | { do: 'add'; text: string; place: string; approve: boolean }
   | { do: 'auto'; on: boolean }
+  /** Looks again which tasks depend on each other, after that has failed. */
+  | { do: 'compare' }
   /** Removing a category removes its tasks as well. */
   | { do: 'removePlace'; name: string; seen: string }
   | { do: 'addPlace'; name: string }

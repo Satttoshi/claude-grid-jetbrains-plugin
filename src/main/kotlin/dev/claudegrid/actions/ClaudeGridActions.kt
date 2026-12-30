@@ -30,6 +30,7 @@ import com.intellij.icons.AllIcons
 import dev.claudegrid.api.GridApiAccess
 import dev.claudegrid.board.BoardManager
 import dev.claudegrid.board.BoardPanel
+import dev.claudegrid.board.BoardTasks
 import dev.claudegrid.board.ReportGuide
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
@@ -517,6 +518,20 @@ class EnableBoardAction : DumbAwareToggleAction() {
         val project = e.project ?: return
         BoardManager.getInstance(project).enabled = state
         if (state) ClaudeGridToolWindowFactory.host(project)?.showBoard(focus = false)
+    }
+}
+
+/** Whether Claude looks for approved tasks that depend on each other. */
+class LinkTasksAction : DumbAwareToggleAction() {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.presentation.isEnabled = e.project?.let { BoardManager.getInstance(it).enabled } == true
+    }
+
+    override fun isSelected(e: AnActionEvent): Boolean = e.project?.let { BoardManager.getInstance(it).linking } == true
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        BoardTasks.getInstance(e.project ?: return).setLinking(state)
     }
 }
 

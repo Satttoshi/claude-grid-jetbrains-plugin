@@ -41,6 +41,10 @@ class BoardTasksTest : GridApiTestCase() {
         root = Files.createTempDirectory("claude-grid-board")
         tasks = BoardTasks.getInstance(project)
         tasks.root = root
+        // No test asks the real Claude.
+        tasks.askClaude = { _, _ -> error("not here") }
+        tasks.compareTimer.initialDelay = 0
+        memory.boardLinking = false
         write("## Garden\n\n> The beds are numbered from the gate.\n\n- [ ] Water the roses\n  Only in the evening.\n\n## Shed\n")
         read()
     }
@@ -53,6 +57,9 @@ class BoardTasksTest : GridApiTestCase() {
             tasks.startTime = 15_000
             settle()
             memory.boardTasks = mutableListOf()
+            memory.boardQueue = mutableListOf()
+            memory.boardLinks = mutableListOf()
+            memory.boardLinking = true
             memory.boardDrafts = mutableMapOf()
             memory.boardAuto = false
             memory.board = false
@@ -514,13 +521,13 @@ class BoardTasksTest : GridApiTestCase() {
 
         auto(true)
         assertTrue(tasks.picture()!!["auto"].asBoolean)
-        assertEquals("in the order of the list, up to the limit", listOf("working", "ready"), listOf("Water", "Paint").map(::state))
-        val first = begins("Water")
+        assertEquals("in the order they were approved in, up to the limit", listOf("working", "ready"), listOf("Paint", "Water").map(::state))
+        val first = begins("Paint")
         assertFalse("nobody loses the focus", manager.focusedId == first.id)
-        assertNull(shown("Paint").string("held"))
+        assertNull(shown("Water").string("held"))
         report(first)
-        assertEquals(listOf("check", "working"), listOf("Water", "Paint").map(::state))
-        report(begins("Paint"))
+        assertEquals(listOf("check", "working"), listOf("Paint", "Water").map(::state))
+        report(begins("Water"))
 
         assertNull(ask("add", more = ""","text":"Sweep","place":"Shed","approve":false"""))
         assertEquals("an idea is not approved", "idea", state("Sweep"))
@@ -531,6 +538,206 @@ class BoardTasksTest : GridApiTestCase() {
         manager.maxParallel = 2
         settle()
         assertEquals("the user allows more", "working", state("Oil"))
+    }
+
+    private fun queue() = tasks.picture()!!.getAsJsonArray("tasks").map { it.asJsonObject }.filter { it.string("state") == "ready" }.map { it.string("text")!!.lines().first() }
+    private fun move(title: String, before: String?) = ask("move", shown(title), ""","before":${before?.let { shown(it)["key"] }}""")
+    private fun links(title: String) = shown(title).getAsJsonArray("links")?.map { it.asJsonObject }.orEmpty().map { "${it.string("kind")} ${it.string("number")}: ${it.string("why")}" }
+
+    /** Claude finds [links] whenever it is asked: `task kind other`. Returns what it was asked. */
+    private fun finds(vararg links: String): MutableList<LinkFinder.Question> {
+        val asked = mutableListOf<LinkFinder.Question>()
+        memory.board = true
+        memory.boardLinking = true
+        tasks.askClaude = { question, _ ->
+            asked += question
+            val all = links.joinToString(",") { link -> link.split(' ').let { (task, kind, other) -> """{"task":$task,"kind":"$kind","other":$other,"why":"same file."}""" } }
+            JsonParser.parseString("""{"links":[$all]}""").asJsonObject
+        }
+        return asked
+    }
+
+    private fun compared() {
+        PlatformTestUtil.waitWithEventsDispatching("Claude is still asked", { tasks.picture()!!["comparing"] == null }, 20)
+        settle()
+    }
+
+    fun `test approved tasks go to the end and can be moved`() {
+        for (title in listOf("Paint", "Sweep", "Oil")) add(title)
+        approve("Water")
+        assertEquals("not in the order of the list", listOf("Paint", "Sweep", "Oil", "Water the roses"), queue())
+        assertNull(move("Water", "Sweep"))
+        assertNull(move("Paint", null))
+        assertEquals(listOf("Water the roses", "Sweep", "Oil", "Paint"), queue())
+        assertTrue("the file stays as it is", Files.readString(list).let { it.indexOf("Paint") < it.indexOf("Sweep") })
+
+        does("unapprove", "Sweep")
+        assertEquals("Only approved tasks have an order.", ask("move", shown("Sweep"), ""","before":null"""))
+        assertEquals("The order has changed in the meantime. Look at it again.", move("Oil", "Sweep"))
+        does("approve", "Sweep")
+        assertEquals("it is new again", listOf("Water the roses", "Oil", "Paint", "Sweep"), queue())
+
+        start("Paint")
+        does("back", "Paint")
+        assertEquals("it was at work already", listOf("Paint", "Water the roses", "Oil", "Sweep"), queue())
+        does("remove", "Oil")
+        assertFalse("its number may be given to another one", "3" in memory.boardQueue)
+    }
+
+    fun `test auto mode takes the tasks in the order of the user`() {
+        manager.maxParallel = 1
+        for (title in listOf("Paint", "Sweep", "Oil")) add(title)
+        assertNull(move("Oil", "Paint"))
+        auto(true)
+        assertEquals(listOf("ready", "ready", "working"), listOf("Paint", "Sweep", "Oil").map(::state))
+        report(begins("Oil"))
+        assertEquals(listOf("working", "ready"), listOf("Paint", "Sweep").map(::state))
+    }
+
+    fun `test a task waits until the one it needs is reported`() {
+        val asked = finds("1 after 2")
+        add("Paint")
+        assertEmpty("there is nothing to compare it with", asked)
+        add("Build")
+        add("Sweep")
+        compared()
+        assertEquals("what is needed comes first", listOf("Build", "Paint", "Sweep"), queue())
+        assertEquals(listOf("after 2: same file"), links("Paint"))
+        assertEmpty(links("Build"))
+
+        auto(true)
+        assertEquals("the others go ahead", listOf("working", "ready", "working"), listOf("Build", "Paint", "Sweep").map(::state))
+        report(begins("Build"), outcome = "blocked")
+        assertEquals(listOf("stuck", "ready"), listOf("Build", "Paint").map(::state))
+        does("reply", "Build", ""","message":"Use wood"""")
+        assertEquals("it goes on first", listOf("working", "ready"), listOf("Build", "Paint").map(::state))
+        report(begins("Build"))
+        assertEquals("reported is enough", listOf("check", "working"), listOf("Build", "Paint").map(::state))
+        assertTrue("- Task 2 (Shed): Build" in promptOf(agent("Paint")))
+        assertFalse("just finished" in promptOf(agent("Sweep")))
+    }
+
+    fun `test two agents do not work on tasks that are to stay apart`() {
+        finds("2 apart 1")
+        add("Paint")
+        add("Varnish")
+        compared()
+        assertEquals("said once, at the later one", listOf(emptyList(), listOf("apart 1: same file")), listOf("Paint", "Varnish").map(::links))
+        assertNull(move("Varnish", "Paint"))
+        assertEquals(listOf(listOf("apart 2: same file"), emptyList()), listOf("Paint", "Varnish").map(::links))
+        manager.maxParallel = 1
+        assertEmpty("they are never at work together", links("Paint"))
+        manager.maxParallel = 3
+        auto(true)
+        assertEquals(listOf("working", "ready"), listOf("Varnish", "Paint").map(::state))
+        report(begins("Varnish"))
+        assertEquals("working", state("Paint"))
+    }
+
+    fun `test the user knows better than Claude`() {
+        val asked = finds("1 after 2", "3 after 2")
+        for (title in listOf("Paint", "Build", "Sweep")) add(title)
+        compared()
+        assertEquals(listOf("Build", "Paint", "Sweep"), queue())
+        assertNull(move("Paint", "Build"))
+        assertEquals("in front of what it needs, it does not need it", emptyList<String>() to listOf("after 2: same file"), links("Paint") to links("Sweep"))
+        assertEquals(listOf("Paint", "Build", "Sweep"), queue())
+        assertNull(ask("unlink", shown("Sweep"), ""","other":${shown("Build")["key"]}"""))
+        assertEmpty(links("Sweep"))
+
+        val before = asked.size
+        does("unapprove", "Paint")
+        does("approve", "Paint")
+        compared()
+        assertTrue("it is compared again", asked.size > before)
+        assertEmpty("but what was removed stays that way", links("Paint"))
+        assertNull(ask("edit", shown("Paint"), ""","text":"Paint it red","place":"Shed""""))
+        compared()
+        assertEquals("the text is another one", listOf("after 2: same file"), links("Paint"))
+    }
+
+    fun `test only what is new is compared`() {
+        val asked = finds()
+        add("Paint")
+        add("Build")
+        compared()
+        assertSize(1, asked)
+        assertTrue(asked[0].prompt.substringAfter("<new_tasks>").substringBefore("</new_tasks>").let { "Paint" in it && "Build" in it })
+        read()
+        assertSize(1, asked)
+        start("Build")
+        does("approve", "Water")
+        compared()
+        assertSize(2, asked)
+        val prompt = asked[1].prompt
+        assertTrue(prompt.substringAfter("<new_tasks>").substringBefore("</new_tasks>").let { "Water" in it && "Paint" !in it })
+        assertTrue("""state="an agent is working on it">""" + "\nBuild" in prompt)
+        assertTrue("Garden: The beds are numbered from the gate." in prompt)
+        assertTrue(""""task":{"type":"integer","enum":[3,1]}""" in asked[1].schema)
+    }
+
+    fun `test without Claude the order of the user counts`() {
+        finds()
+        val works = tasks.askClaude
+        tasks.askClaude = { _, _ -> throw BoardProblem("The command claude was not found.") }
+        add("Paint")
+        add("Build")
+        compared()
+        assertEquals("The command claude was not found.", tasks.picture()!!.string("notCompared"))
+        manager.maxParallel = 1
+        tasks.askClaude = works
+        assertNull(ask("compare"))
+        compared()
+        assertNull(tasks.picture()!!["notCompared"])
+
+        tasks.askClaude = { _, _ -> throw BoardProblem("A limit was reached.") }
+        add("Sweep")
+        auto(true)
+        compared()
+        assertEquals("nothing waits for ever", "working", state("Paint"))
+
+        memory.boardLinking = false
+        assertNull("nobody has asked for it", tasks.picture()!!["notCompared"])
+    }
+
+    fun `test auto mode waits for the answer, but not longer`() {
+        finds("1 after 2")
+        val answer = java.util.concurrent.CountDownLatch(1)
+        val works = tasks.askClaude
+        tasks.askClaude = { question, indicator -> answer.await(); works(question, indicator) }
+        add("Paint")
+        add("Build")
+        auto(true)
+        settle()
+        assertTrue(tasks.picture()!!["comparing"].asBoolean)
+        assertEmpty(manager.sessions)
+        answer.countDown()
+        compared()
+        assertEquals(listOf("ready", "working"), listOf("Paint", "Build").map(::state))
+
+        // Switched off in the middle of it, nothing has to be waited for either.
+        val never = java.util.concurrent.CountDownLatch(1)
+        tasks.askClaude = { _, indicator -> while (!indicator.isCanceled) Thread.sleep(5); never.countDown(); throw com.intellij.openapi.progress.ProcessCanceledException() }
+        add("Sweep")
+        PlatformTestUtil.waitWithEventsDispatching("Claude is not asked", { tasks.picture()!!["comparing"] != null }, 20)
+        tasks.setLinking(false)
+        PlatformTestUtil.waitWithEventsDispatching("it goes on", { state("Sweep") == "working" }, 20)
+        assertEquals(0L, never.count)
+        assertEquals("working", state("Paint"))
+    }
+
+    fun `test the order and what was found are saved at once`() {
+        finds("1 after 2")
+        add("Paint")
+        add("Build")
+        compared()
+        val state = ClaudeGridState.getInstance(project)
+        var before = state.stateModificationCount
+        assertNull(ask("unlink", shown("Paint"), ""","other":${shown("Build")["key"]}"""))
+        assertTrue(state.stateModificationCount > before)
+        before = state.stateModificationCount
+        assertNull(move("Paint", null))
+        assertTrue(state.stateModificationCount > before)
     }
 
     fun `test auto mode starts nothing once it or the board is off`() {

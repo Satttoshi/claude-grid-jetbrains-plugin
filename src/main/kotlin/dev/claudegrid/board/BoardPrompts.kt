@@ -12,6 +12,8 @@ internal object BoardPrompts {
         val report: String = "",
         /** The other tasks an agent is working on right now. */
         val meanwhile: List<ListedTask> = emptyList(),
+        /** What the task builds on, reported but not accepted yet. */
+        val basis: List<ListedTask> = emptyList(),
     )
 
     /** For a new session. [said] is what the last agent has reported, in full. */
@@ -19,6 +21,10 @@ internal object BoardPrompts {
         "This is task ${task.number} of the project's task list. The user has approved it. It is for \"${task.place}\", a category of that list.",
         around.note.ifBlank { null }?.let { "What the user says about everything in \"${task.place}\":\n\n$it" },
         "<task>\n${task.text}\n</task>",
+        around.basis.takeIf { it.isNotEmpty() }?.let { others ->
+            "It probably builds on what other agents have just finished. The user has not looked at that yet, so see for yourself what is there (`git log`, `git status`):\n\n" +
+                others.joinToString("\n") { "- Task ${it.number} (${it.place}): ${it.title}" }
+        },
         task.notes.takeIf { it.isNotEmpty() }?.let { notes ->
             "Somebody has worked on this task before. Look at what is there already (`git log`, and `git status` for what was not " +
                 "committed), then go on from the last line:\n\n" + notes.takeLast(MAX_NOTES).joinToString("\n") { "- $it" }

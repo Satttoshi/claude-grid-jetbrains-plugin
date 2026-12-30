@@ -9,7 +9,9 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.progress.EmptyProgressIndicator
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -41,6 +43,7 @@ import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import javax.swing.Timer
 import kotlin.math.min
 
 /**
@@ -65,6 +68,7 @@ class BoardTasks(private val project: Project) : Disposable {
     @Volatile
     private var known: Known? = null
     private val names = PageKeys()
+    private val queue = BoardQueue({ memory }, ::shown)
 
     private class Known(val settings: BoardSettings, val list: TaskList, val done: Int, val problem: String?)
 
@@ -106,6 +110,7 @@ class BoardTasks(private val project: Project) : Disposable {
             refreshing.set(false)
             read()
             follow()
+            onEdt { compareSoon() }
             sendWaiting()
             startByItself()
         }
@@ -192,6 +197,7 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private fun forget(task: ListedTask) {
         memory.boardTasks = memory.boardTasks.filterTo(mutableListOf()) { it.key != task.number?.toString() }
+        task.number?.let { queue.forget(it.toString()) }
         board.forgetDrafts(task.key)
     }
 
@@ -402,9 +408,10 @@ class BoardTasks(private val project: Project) : Disposable {
 
     /** The task auto mode starts next, or null if there is none or no agent is free. On the EDT. */
     private fun next(list: TaskList): ListedTask? {
-        // What was sent back comes before anything new.
-        if (!mayBegin() || nextToSend(list) != null) return null
-        return list.tasks.find(::startsByItself)
+        // What was sent back comes before anything new, and what was approved just now may have to come before the others.
+        if (!mayBegin() || nextToSend(list) != null || comparing != null || uncompared(list).isNotEmpty()) return null
+        val order = queue.of(list)
+        return order.find { task -> startsByItself(task) && queue.ties(task, list, order).none { it.holds } }
     }
 
     private fun startsByItself(task: ListedTask) = approvedHere(task) && whyHeld(task) == null
@@ -454,6 +461,102 @@ class BoardTasks(private val project: Project) : Disposable {
         if (!board.auto) return
         board.auto = false
         whyAutoOff = "Auto mode is off: $why"
+    }
+
+    // --- Which tasks depend on each other. On the EDT. ---
+
+    /** Asks Claude, not on the EDT. Replaced in tests. */
+    internal var askClaude: (LinkFinder.Question, ProgressIndicator) -> JsonObject = LinkFinder::ask
+
+    /** Whoever approves one task often approves the next one right after it. */
+    internal val compareTimer = Timer(COMPARE_DELAY) { compare() }.apply { isRepeats = false }
+
+    /** Stops Claude; null while it is not asked anything. */
+    private var comparing: ProgressIndicator? = null
+
+    /** What the timer runs for, by key and text. */
+    private var toCompare = emptyMap<String, String>()
+
+    /** What could not be compared, by key and text, and why. Without an answer the order of the user counts. */
+    private var notCompared = emptyMap<String, String>()
+    private var whyNotCompared: String? = null
+
+    /** The approved tasks that were not compared with the others yet, as long as that can be done. */
+    private fun uncompared(list: TaskList): List<ListedTask> {
+        if (!board.enabled || !board.linking || !manager.isRestored || manager.projectClosing) return emptyList()
+        val open = open(list)
+        return if (open.size < 2) emptyList() else open.filter {
+            approvedHere(it) && remembered(it)?.compared != it.fingerprint && notCompared[it.key] != it.fingerprint
+        }
+    }
+
+    /** What a task can depend on. What is reported is there already. */
+    private fun open(list: TaskList) = list.tasks.filter { task -> task.number != null && shown(task).let { it != null && it != Shown.IDEA && it != Shown.CHECK } }
+
+    private fun compareSoon() {
+        // Once there is an answer, it is looked again.
+        if (comparing != null) return
+        val now = known?.takeIf { it.problem == null }?.list?.let(::uncompared).orEmpty().associate { it.key to it.fingerprint }
+        if (now == toCompare) return
+        toCompare = now
+        if (now.isEmpty()) compareTimer.stop() else compareTimer.restart()
+        publish()
+    }
+
+    private fun compare() {
+        if (comparing != null || project.isDisposed) return
+        toCompare = emptyMap()
+        val list = known?.takeIf { it.problem == null }?.list ?: return
+        val new = uncompared(list).ifEmpty { return }
+        val open = open(list)
+        val folder = root ?: return
+        val command = memory.claudeCommand.orEmpty()
+        val question = LinkFinder.question(folder, command, new, (open - new.toSet()).map { it to shown(it)!! }, list.places.associate { it.name to it.note })
+        val texts = open.associate { it.key to it.fingerprint }
+        val keys = new.mapTo(mutableSetOf()) { it.key }
+        val waiting = open.filter(::approvedHere).mapTo(mutableSetOf()) { it.key }
+        val indicator = EmptyProgressIndicator().also { comparing = it }
+        publish()
+        AppExecutorUtil.getAppExecutorService().execute {
+            val found = runCatching { LinkFinder.read(askClaude(question, indicator), keys, waiting, texts.keys) }
+            try {
+                onEdt { learn(keys, texts, found) }
+            } catch (_: ProcessCanceledException) {
+                return@execute
+            }
+            refresh()
+        }
+    }
+
+    private fun learn(keys: Set<String>, texts: Map<String, String>, found: Result<List<TaskLink>>) {
+        comparing = null
+        val list = checkNotNull(known).list
+        found.onSuccess { links ->
+            queue.learn(list, keys, texts, links)
+            for (task in list.tasks) if (task.key in keys && remembered(task) != null) remember(task) { compared = texts[task.key] }
+            whyNotCompared = null
+        }.onFailure { e ->
+            if (e is ProcessCanceledException) return@onFailure
+            if (e !is BoardProblem) LOG.warn("Claude could not compare the tasks", e)
+            notCompared = notCompared + texts.filterKeys { it in keys }
+            whyNotCompared = e.message ?: e.javaClass.simpleName
+        }
+        publish()
+    }
+
+    /** What went wrong before may work now. */
+    private fun compareAgain() {
+        notCompared = emptyMap()
+        whyNotCompared = null
+    }
+
+    /** Whether Claude looks for tasks that depend on each other. Without that, only the order of the user counts. */
+    fun setLinking(on: Boolean) {
+        board.linking = on
+        compareAgain()
+        if (!on) comparing?.cancel()
+        publish()
+        refresh()
     }
 
     // --- Changing the list. On the thread of the board. ---
@@ -520,6 +623,7 @@ class BoardTasks(private val project: Project) : Disposable {
             "That did not work: ${e.message ?: e.javaClass.simpleName}"
         }
         onEdt {
+            compareSoon()
             publish()
             done(refusal)
             if (board.auto) refresh()
@@ -554,6 +658,16 @@ class BoardTasks(private val project: Project) : Disposable {
                 }
             }
             "back" -> putBack(ask)
+            "move" -> onEdt {
+                val list = checkNotNull(known).list
+                queue.move(list, find(list, names.key(word("key")), word("seen")), ask.string("before")?.let(names::key))
+                ClaudeGridState.saveSoon(project)
+            }
+            "unlink" -> onEdt {
+                queue.unlink(checkNotNull(known).list, names.key(word("key")), names.key(word("other")))
+                ClaudeGridState.saveSoon(project)
+            }
+            "compare" -> onEdt { compareAgain() }
             "reply" -> reply(ask, word("message"))
             "unsend" -> onEdt {
                 val key = names.key(word("key"))
@@ -564,6 +678,7 @@ class BoardTasks(private val project: Project) : Disposable {
             "auto" -> onEdt {
                 board.auto = ask["on"]?.asBoolean == true
                 whyAutoOff = null
+                compareAgain()
             }
             "addPlace" -> change { it.addPlace(word("name")) }
             "removePlace" -> change { list ->
@@ -587,7 +702,7 @@ class BoardTasks(private val project: Project) : Disposable {
             added = ListedTask(placeIn(list, place).name, TaskState.IDEA, idea).let { if (approve) it.approve(nextNumber(list)) else it }
             list.add(added)
         }
-        if (approve) onEdt { remember(added) { approved = added.fingerprint } }
+        if (approve) onEdt { enqueue(added) }
     }
 
     private fun edit(ask: JsonObject, text: String, place: String) {
@@ -609,12 +724,18 @@ class BoardTasks(private val project: Project) : Disposable {
             approved = task.approve(task.number ?: nextNumber(list))
             list.replace(task, approved)
         }
-        onEdt {
-            remember(approved) {
-                this.approved = approved.fingerprint
-                started = null
-            }
+        onEdt { enqueue(approved) }
+    }
+
+    /** From now on [task] waits for an agent, behind the others, and is compared with them. */
+    private fun enqueue(task: ListedTask) {
+        remember(task) {
+            approved = task.fingerprint
+            started = null
+            compared = null
         }
+        queue.append(checkNotNull(known).list, task.number.toString())
+        compareAgain()
     }
 
     /** Gives an approved task to a new agent, or one that was sent back to the agent that knows it. */
@@ -641,7 +762,8 @@ class BoardTasks(private val project: Project) : Disposable {
         val instructions = textFor(now.settings.instructions)
         val report = textFor(now.settings.report)
         val meanwhile = onEdt { list.tasks.filter { it.key != task.key && it.number != null && shown(it) in setOf(Shown.WORKING, Shown.ASK) } }
-        val prompt = BoardPrompts.start(task, BoardPrompts.Around(list.place(task.place)?.note.orEmpty(), instructions, report, meanwhile), said)
+        val basis = onEdt { queue.links(list).filter { !it.apart && it.task == task.number.toString() }.mapNotNull { link -> list.tasks.find { it.key == link.other && shown(it) == Shown.CHECK } } }
+        val prompt = BoardPrompts.start(task, BoardPrompts.Around(list.place(task.place)?.note.orEmpty(), instructions, report, meanwhile, basis), said)
         onEdt { link(task, manager.createWorker(WorkerSpec(BOARD_OWNER, BoardPrompts.title(task), prompt))) }
     }
 
@@ -683,6 +805,7 @@ class BoardTasks(private val project: Project) : Disposable {
                 session = null
                 message = null
             }
+            queue.prepend(checkNotNull(known).list, task.number.toString())
         }
     }
 
@@ -769,7 +892,16 @@ class BoardTasks(private val project: Project) : Disposable {
     fun picture(): JsonObject? {
         val known = known ?: return null
         return JsonObject().apply {
-            add("tasks", JsonArray().apply { known.list.tasks.forEach { task -> shown(task)?.let { add(picture(task, it)) } } })
+            val order = queue.of(known.list)
+            add("tasks", JsonArray().apply {
+                known.list.tasks.forEach { task -> shown(task)?.takeIf { it != Shown.READY }?.let { add(picture(task, it)) } }
+                order.forEach { task ->
+                    add(picture(task, Shown.READY).apply {
+                        val ties = queue.ties(task, known.list, order)
+                        if (ties.isNotEmpty()) add("links", JsonArray().apply { ties.forEach { add(picture(it)) } })
+                    })
+                }
+            })
             add("places", JsonArray().apply {
                 known.list.places.forEach { place ->
                     add(JsonObject().apply {
@@ -785,6 +917,8 @@ class BoardTasks(private val project: Project) : Disposable {
             })
             addProperty("auto", board.auto)
             whyAutoOff?.let { addProperty("autoOff", it) }
+            if (comparing != null || toCompare.isNotEmpty()) addProperty("comparing", true)
+            else whyNotCompared?.takeIf { board.linking && order.any { notCompared[it.key] == it.fingerprint } }?.let { addProperty("notCompared", it) }
             addProperty("done", known.done)
             known.problem?.let { addProperty("problem", it) }
         }
@@ -830,6 +964,14 @@ class BoardTasks(private val project: Project) : Disposable {
         }
     }
 
+    private fun picture(tie: BoardQueue.Tie) = JsonObject().apply {
+        addProperty("kind", if (tie.link.apart) "apart" else "after")
+        addProperty("key", names.name(tie.other.key))
+        addProperty("number", tie.other.number)
+        addProperty("why", tie.link.why)
+        addProperty("holds", tie.holds)
+    }
+
     private fun picture(slides: Slides) = JsonArray().apply {
         fun address(file: String) = "${GridApiAccess.baseUrl()}${GridHttpHandler.SLIDES}${slides.folder}/$file"
         for (slide in slides.slides) add(JsonObject().apply {
@@ -853,6 +995,8 @@ class BoardTasks(private val project: Project) : Disposable {
     }
 
     override fun dispose() {
+        compareTimer.stop()
+        comparing?.cancel()
         worker.shutdownNow()
     }
 
@@ -866,6 +1010,9 @@ class BoardTasks(private val project: Project) : Disposable {
         private const val START_TIME = 15_000L
         private const val HELD_UP = "It has not begun yet. Claude may be asking something in its pane, for example whether this folder can be trusted."
         private const val MAX_REMEMBERED = 1000
+
+        /** In milliseconds. */
+        private const val COMPARE_DELAY = 2000
 
         /** Of a task, a message, a note or the project's instructions. */
         private const val MAX_TEXT = 20_000
