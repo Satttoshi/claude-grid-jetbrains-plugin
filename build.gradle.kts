@@ -79,6 +79,16 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.3.0</h3>
+            <ul>
+              <li>New: you decide in which order approved tasks start. Drag them on the task board, or move them with
+                  Alt+Up and Alt+Down. Auto mode takes them in this order, no longer in that of the file.</li>
+              <li>New: Claude finds out which tasks depend on each other. A task that builds on another one waits until
+                  that is done, and two tasks that change the same files are not worked on at the same time. The board
+                  shows the reason, and one click removes it.</li>
+              <li>For that, a short run of Claude that only reads your project starts after you have approved a task. Switch
+                  it off with "Find Tasks That Depend on Each Other" in the tool window's menu.</li>
+            </ul>
             <h3>1.2.1</h3>
             <ul>
               <li>A task you send back is among the approved ones again and no longer starts at once. "Start" sends your
