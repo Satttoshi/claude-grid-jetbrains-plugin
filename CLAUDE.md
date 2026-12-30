@@ -43,6 +43,12 @@ The version is `pluginVersion` in `gradle.properties` (`major.minor.patch`). Wha
 
 A bump also adds a section for the new version at the top of `changeNotes` in `build.gradle.kts`, written for users. Both go into one commit of their own, `chore(release): <version>`, after the commits with the changes.
 
+**Nothing is distributed without a changelog.** Versions are often bumped without being published, so a release covers every version since the last *published* one (`gh release list`), not only the newest:
+
+- `changeNotes` needs a section for each of these versions; the Marketplace shows it as "What's New".
+- The text of the GitHub release has the same sections, one per version, newest first, as Markdown and with every entry. Do not shorten them to a summary.
+- Check both before publishing the GitHub release, since that uploads to the Marketplace at once.
+
 ## Build environment
 
 - Target: IntelliJ IDEA 2026.2.3 (build 262), `since-build` 262, no `until-build`.

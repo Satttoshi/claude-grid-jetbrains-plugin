@@ -1,5 +1,7 @@
 # Grid for Claude Code
 
+**[Get it on the JetBrains Marketplace](https://plugins.jetbrains.com/plugin/36256-grid-for-claude-code)**
+
 A JetBrains IDE plugin that shows several [Claude Code](https://docs.claude.com/en/docs/claude-code) terminal sessions side by side, tiled in columns, rows, or a grid, in a "Claude Grid" sidebar tool window.
 
 ## Features
@@ -215,7 +217,7 @@ print(grid("wait_for_sessions", ids=[session["id"]])["sessions"][0])
 ## Releasing
 
 1. Bump `pluginVersion` in `gradle.properties` and add change notes in `build.gradle.kts`.
-2. Commit, push, and publish a GitHub release (tag `vX.Y.Z`).
+2. Commit, push, and publish a GitHub release (tag `vX.Y.Z`). Its text is the full changelog: the change notes of every version since the last published one.
 3. The `Release` workflow signs the plugin, uploads it to the Marketplace, and attaches the signed zip to the release. It needs the repository secrets `CERTIFICATE_CHAIN`, `PRIVATE_KEY`, `PRIVATE_KEY_PASSWORD`, and `PUBLISH_TOKEN`.
 
 ## License
