@@ -4,6 +4,7 @@ import com.google.gson.JsonParser
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.testFramework.PlatformTestUtil
+import dev.claudegrid.board.BoardTasks
 import dev.claudegrid.session.ConversationTracker
 import dev.claudegrid.session.SessionStatus
 import dev.claudegrid.session.SlideFiles
@@ -14,6 +15,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.Base64
 import java.util.concurrent.Callable
 import java.util.concurrent.Future
 
@@ -107,6 +109,28 @@ class GridHttpTest : GridApiTestCase() {
             assertEquals(elsewhere, 404, send(elsewhere, null, "", method = "GET").statusCode())
         }
         SlideFiles.sweep(SlideFiles.placeOf(project), emptySet(), System.currentTimeMillis() + 3_600_000)
+    }
+
+    fun `test the page of the board gets the pictures the user has pasted`() {
+        val root = Files.createTempDirectory("claude-grid-pictures")
+        val tasks = BoardTasks.getInstance(project)
+        val before = tasks.root
+        try {
+            tasks.root = root
+            Files.writeString(Files.createDirectories(root.resolve(".claude-grid")).resolve("TASKS.md"), "- [ ] Water the roses\n")
+            var name: String? = null
+            tasks.refresh()
+            tasks.addPicture(Base64.getEncoder().encodeToString(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x0A))) { it, _ -> name = it }
+            PlatformTestUtil.waitWithEventsDispatching("no answer", { name != null && tasks.picture() != null }, 20)
+            val folder = tasks.picture()!!.string("pictures")!!.removePrefix(GridApiAccess.baseUrl())
+            send(folder + name, null, "", method = "GET").let { assertEquals(200 to "image/png", it.statusCode() to it.headers().firstValue("Content-Type").get()) }
+            assertEquals("not for web pages", 403, send(folder + name, null, "", "Origin", "http://localhost:3000", method = "GET").statusCode())
+            assertEquals(405, send(folder + name, null, "").statusCode())
+            for (elsewhere in listOf("/pictures/$name", "/pictures/guessed/$name", folder, "$folder..%2FTASKS.md")) assertEquals(elsewhere, 404, send(elsewhere, null, "", method = "GET").statusCode())
+        } finally {
+            tasks.root = before
+            root.toFile().deleteRecursively()
+        }
     }
 
     /** Runs the real hook command in a shell, the way Claude Code would. */

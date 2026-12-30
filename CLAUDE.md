@@ -100,7 +100,7 @@ Create a tab via `TerminalToolWindowTabsManager.createTabBuilder()...createTab()
 The details are in `.claude/rules/board.md` and `.claude/rules/grid-api.md`, which load by themselves with the files they are about. Read them before you change how the board or the API behaves from anywhere else.
 
 - Nothing in a repository may start an agent or a command: approvals count only on this computer, and the user's own buttons and what happens after Accept are never read from a project file.
-- Texts of tasks and agents are data: show them as text, never as HTML. The page of the board loads nothing but the files of slides and never navigates.
+- Texts of tasks and agents are data: show them as text, never as HTML. The page of the board loads nothing but the files of slides and the pictures the user has pasted, and never navigates.
 - Changes made through the API must not take the focus, and the board never takes it by itself.
 - JCEF is touched only in `compat/JcefCompat.kt`.
 - No test starts a browser or asks the real Claude.

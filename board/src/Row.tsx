@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { acceptMeans, doesOnAccept } from './Accept';
 import type { OwnButton, Question, Task, TaskLink } from './bridge';
 import { Field } from './Field';
+import { PictureField } from './Pictures';
 import { Button, Buttons, Glyph, PlaceName, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
 import { Tiles } from './Slides';
 import { tip } from './Tips';
@@ -248,7 +249,7 @@ export function Reply({ task, hint, button, children }: ReplyProps) {
   return (
     <>
       {button && <p className="quiet">Sends <Rich text={/^\/\S+$/.test(button.prompt) ? `\`${button.prompt}\`` : button.prompt} /></p>}
-      <Field autoFocus={mode !== null} aria-label={hint} placeholder={hint} value={text} onChange={(event) => setText(event.target.value)} send={send} />
+      <PictureField autoFocus={mode !== null} aria-label={hint} placeholder={hint} value={text} write={setText} send={send} />
       <Buttons>
         <Button main disabled={!button && !text.trim()} onClick={send}>{button?.name ?? 'Send'}</Button>
         {children ?? <Button onClick={() => setMode(null)}>Cancel</Button>}
@@ -309,13 +310,14 @@ function ButtonForm({ id }: { id: string }) {
 }
 
 function Editor({ task }: { task: Task }) {
-  const { act, places, setMode, writeDraft } = useBoard();
+  const { act, dropPictures, places, setMode, writeDraft } = useBoard();
   const name = `edit ${task.key}`;
   const [text, setText] = useDraft(name, task.text);
   const [wanted, setWanted] = useState(task.place);
   const place = places.some(({ name }) => name === wanted) ? wanted : task.place;
   const close = () => {
     writeDraft(name, '');
+    dropPictures(text);
     setMode(null);
   };
   const save = async () => {
@@ -323,7 +325,7 @@ function Editor({ task }: { task: Task }) {
   };
   return (
     <>
-      <Field autoFocus aria-label="Text of the task" value={text} onChange={(event) => setText(event.target.value)} send={save} />
+      <PictureField autoFocus aria-label="Text of the task" value={text} write={setText} send={save} />
       <Buttons>
         <Button main disabled={!text.trim()} onClick={save}>Save</Button>
         <Button onClick={close}>Cancel</Button>
@@ -340,7 +342,7 @@ const RECOMMENDED = / \(recommended\)$/i;
  * instead of a choice, or besides those of a question that takes several.
  */
 function Questions({ task, questions, children }: { task: Task; questions: Question[]; children: ReactNode }) {
-  const { act, readDraft, writeDraft } = useBoard();
+  const { act, dropPictures, readDraft, writeDraft } = useBoard();
   const draft = (at: number) => `answer ${task.key} ${at}`;
   const all = useRef<HTMLDivElement>(null);
   const [answers, setAnswers] = useState(() => questions.map((_, at): Answered => {
@@ -361,7 +363,10 @@ function Questions({ task, questions, children }: { task: Task; questions: Quest
     const missing = now.findIndex((answer, at) => !answerAt(at, answer));
     if (missing >= 0) return all.current?.children[missing]?.querySelector<HTMLElement>('[data-choice]')?.focus();
     const said = Object.fromEntries(questions.map(({ question }, at) => [question, answerAt(at, now[at]!)]));
-    if (await act({ do: 'answer', key: task.key, answers: said }, task.state === 'stuck' ? 'sent' : 'working')) questions.forEach((_, at) => writeDraft(draft(at), ''));
+    if (!await act({ do: 'answer', key: task.key, answers: said }, task.state === 'stuck' ? 'sent' : 'working')) return;
+    questions.forEach((_, at) => writeDraft(draft(at), ''));
+    // What was left behind for a choice goes nowhere, and its pictures neither.
+    now.forEach(({ text, typed }) => { if (!typed) dropPictures(text); });
   };
   const choose = (at: number, label: string) => {
     const { chosen } = answers[at]!;
@@ -391,9 +396,9 @@ function Questions({ task, questions, children }: { task: Task; questions: Quest
                   </Button>
                 ))}
               </div>
-              <Field
+              <PictureField
                 data-choice data-counts={answer.typed ? '' : undefined} aria-label={answer.typed ? 'Your own answer, chosen' : 'An answer of your own'}
-                placeholder="Or an answer of your own" value={answer.text} onChange={(event) => type(at, event.target.value)}
+                placeholder="Or an answer of your own" value={answer.text} write={(text) => type(at, text)}
                 // Whoever has chosen something else since comes back to it.
                 onClick={() => { if (answer.text.trim()) change(at, { typed: true }); }} send={() => { if (answer.text.trim()) void send(change(at, { typed: true })); }}
               />

@@ -15,7 +15,9 @@ export function connect(): Bridge {
   const ears = new Set<(message: FromPlugin) => void>();
   const asked = new Map<number, (answer: Answer) => void>();
   let last = 0;
+  let pictures = plugin.first.state?.pictures ?? '';
   plugin.hear = (message) => {
+    if (message.is === 'state') pictures = message.state.pictures;
     if (message.is !== 'answer') return ears.forEach((hear) => hear(message));
     asked.get(message.id)?.(message.answer);
     asked.delete(message.id);
@@ -32,5 +34,6 @@ export function connect(): Bridge {
       ears.add(hear);
       return () => ears.delete(hear);
     },
+    pictureAt: (name) => pictures + name,
   };
 }

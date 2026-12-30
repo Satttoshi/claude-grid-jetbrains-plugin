@@ -129,6 +129,7 @@ class BoardPanel(
         redraw.restart()
         fun word(name: String) = message[name]?.takeIf { it.isJsonPrimitive }?.asString
         // What has a number wants an answer.
+        if (word("do") == "picture") return tasks.addPicture(word("data").orEmpty()) { name, refusal -> if (!gone) answer(message["id"], refusal, name) }
         message["id"]?.let { id -> return tasks.ask(message) { refusal -> if (!gone) answer(id, refusal) } }
         when (word("do")) {
             "ready" -> {
@@ -149,6 +150,7 @@ class BoardPanel(
             }
             "present" -> present(message["on"]?.asBoolean == true)
             "skills" -> tellSkills()
+            "drop" -> tasks.dropPictures(word("text").orEmpty())
             // Nothing but a web address: the text it stands in comes from an agent.
             "browse" -> word("url")?.takeIf { WEB.matches(it) }?.let(board.browse)
             "still" -> board.still = message["on"]?.asBoolean != false
@@ -176,11 +178,12 @@ class BoardPanel(
         redraw.restart()
     }
 
-    private fun answer(id: JsonElement, refusal: String?) = tell("answer") {
+    private fun answer(id: JsonElement, refusal: String?, picture: String? = null) = tell("answer") {
         add("id", id)
         add("answer", JsonObject().apply {
             addProperty("ok", refusal == null)
             refusal?.let { addProperty("error", it) }
+            picture?.let { addProperty("picture", it) }
         })
     }
 

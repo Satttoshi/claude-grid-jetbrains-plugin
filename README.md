@@ -87,6 +87,8 @@ Rest the pointer on a symbol to read what it means. The list of categories besid
 
 A finished task can have buttons of your own next to "Send back": "+ Button" asks for a name and a prompt, for example "Submit" and `/submit`. The button then opens a field for anything you want to add, and sends both to the agent that worked on the task. Your buttons belong to the project but are kept on your computer only; the board never takes them from a file in the repository.
 
+Paste a screenshot with `Cmd+V` (`Ctrl+V` on Windows and Linux) into a new idea, an edit, a message to an agent or an answer. It appears below the text, where a click enlarges it and the cross removes it. The agent is told to look at it. An idea needs a few words as well, since they are its title. The pictures are files in `.claude-grid/pictures/`, beside the task list, and the text names them. A picture is deleted when no task, message or draft has it any more; what is in the archive stays.
+
 Type `/` in any text field of the board to choose from the skills and commands Claude Code has in this project: those in `.claude/skills` and `.claude/commands`, from the project directory up to the root of the repository, and your own in `~/.claude`. After them come those of the plugins that are installed and switched on for this project, by their full name such as `/my-plugin:setup`, and those of your claude.ai account (`/anthropic-skills:pdf`). The ones it knows are highlighted. Skills of directories below the project and of plugins you have switched on at claude.ai are not suggested, but you can type them. Web addresses in tasks and reports open in your browser.
 
 ### What happens when you accept

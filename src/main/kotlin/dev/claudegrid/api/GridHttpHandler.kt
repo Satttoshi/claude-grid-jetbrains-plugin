@@ -5,9 +5,11 @@ import com.google.gson.JsonNull
 import com.google.gson.JsonParser
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
+import dev.claudegrid.board.BoardTasks
 import dev.claudegrid.session.ClaudeSessionManager
 import dev.claudegrid.session.SlideFiles
 import io.netty.buffer.Unpooled
@@ -26,6 +28,7 @@ import io.netty.handler.codec.http.HttpVersion
 import io.netty.handler.codec.http.QueryStringDecoder
 import org.jetbrains.ide.HttpRequestHandler
 import org.jetbrains.io.FileResponses
+import java.nio.file.Path
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 
@@ -33,8 +36,8 @@ import java.util.concurrent.CompletableFuture
  * The grid API on the IDE's built-in web server (loopback only): `<PREFIX>/mcp` is the MCP server, `<PREFIX>/hook`
  * takes what Claude's hooks report. The token of a request says which project and which pane it belongs to.
  *
- * `<PREFIX>/slides` has the files of [SlideFiles] for the page of the board. A picture cannot send a token, so there the
- * address itself is the secret.
+ * `<PREFIX>/slides` has the files of [SlideFiles] for the page of the board, `<PREFIX>/pictures` what the user has pasted
+ * there. A picture cannot send a token, so there the address itself is the secret.
  */
 internal class GridHttpHandler : HttpRequestHandler() {
     override fun isSupported(request: FullHttpRequest): Boolean = checkPrefix(request.uri(), PREFIX.removePrefix("/"))
@@ -47,9 +50,10 @@ internal class GridHttpHandler : HttpRequestHandler() {
         val path = urlDecoder.path().removePrefix(PREFIX)
         // No web page has any business here; agents and tools do not send an origin.
         if (request.headers().contains(HttpHeaderNames.ORIGIN)) return reply(HttpResponseStatus.FORBIDDEN)
-        if (path.startsWith(SLIDES)) {
+        if (path.startsWith(SLIDES) || path.startsWith(PICTURES)) {
             if (request.method() != HttpMethod.GET) return reply(HttpResponseStatus.METHOD_NOT_ALLOWED)
-            val file = SlideFiles.find(path.removePrefix(SLIDES)) ?: return reply(HttpResponseStatus.NOT_FOUND)
+            val file = (if (path.startsWith(SLIDES)) SlideFiles.find(path.removePrefix(SLIDES)) else picture(path.removePrefix(PICTURES)))
+                ?: return reply(HttpResponseStatus.NOT_FOUND)
             // It answers requests for a part of a file as well, but does not say so. The browser only lets somebody jump to
             // another place in a sound if it knows.
             FileResponses.sendFile(request, channel, file, DefaultHttpHeaders().add(HttpHeaderNames.ACCEPT_RANGES, HttpHeaderValues.BYTES))
@@ -99,6 +103,9 @@ internal class GridHttpHandler : HttpRequestHandler() {
         return true
     }
 
+    private fun picture(place: String): Path? =
+        ProjectManager.getInstance().openProjects.firstNotNullOfOrNull { if (it.isDisposed) null else it.serviceIfCreated<BoardTasks>()?.pictureAt(place) }
+
     private fun authenticate(token: String): Pair<Project, Caller>? =
         ProjectManager.getInstance().openProjects.firstNotNullOfOrNull { project ->
             if (project.isDisposed) null else GridApiAccess.getInstance(project).callerOf(token)?.let { project to it }
@@ -118,6 +125,7 @@ internal class GridHttpHandler : HttpRequestHandler() {
     companion object {
         const val PREFIX = "/api/claude-grid"
         const val SLIDES = "/slides/"
+        const val PICTURES = "/pictures/"
         private val LOG = logger<GridHttpHandler>()
     }
 }

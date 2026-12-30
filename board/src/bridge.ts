@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 9;
+export const VERSION = 10;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
@@ -21,6 +21,12 @@ export interface Question {
   options: { label: string; description?: string }[];
   multiSelect?: boolean;
 }
+
+/**
+ * How a text of the user names a picture that was pasted into it: as in Markdown, with the way from the list to the file. The
+ * group is its name for `Bridge.pictureAt`.
+ */
+export const PICTURE = /!\[[^\]\n]*\]\(pictures\/([0-9a-f]{16}\.(?:png|jpg))\)/;
 
 /** Something to look at or listen to. `before` is the same as it was before the agent has changed it. */
 export interface Exhibit {
@@ -109,6 +115,8 @@ export interface BoardState {
   places: Place[];
   /** `limit`: how many may work at the same time, from 1 to `most`. The user can lower it below those that are `active`. */
   agents: { active: number; limit: number; most: number };
+  /** The address of the pictures that texts name, up to their names. */
+  pictures: string;
   /** Approved tasks start by themselves. */
   auto: boolean;
   /** Why the plugin has switched that off. */
@@ -192,6 +200,8 @@ export type Ask =
   | { do: 'limit'; to: number }
   /** What happens once a task is accepted, from now on. Like the user's buttons it is never read from the project. */
   | { do: 'onAccept'; how: OnAccept; prompt?: string }
+  /** Keeps a PNG or JPEG file, given as Base64. The answer has its name. */
+  | { do: 'picture'; data: string }
   /** Looks again which tasks depend on each other, after that has failed. */
   | { do: 'compare' }
   /** Removing a category removes its tasks as well. */
@@ -215,6 +225,8 @@ export type Tell =
   /** Slides are shown, and want the whole tool window for that; or no longer. */
   | { do: 'present'; on: boolean }
   | { do: 'draft'; name: string; text: string }
+  /** The user has thrown this text away. Pictures that only it has named are deleted. */
+  | { do: 'drop'; text: string }
   /** The user is about to name a skill, so they are read again. */
   | { do: 'skills' }
   /** Opens a web address in the user's browser. */
@@ -222,7 +234,7 @@ export type Tell =
   /** All of them, after the user has changed one. */
   | { do: 'buttons'; buttons: OwnButton[] };
 
-export type Answer = { ok: true } | { ok: false; error: string };
+export type Answer = { ok: true; picture?: string } | { ok: false; error: string };
 
 export type FromPlugin =
   | { is: 'look'; look: Look }
@@ -241,6 +253,8 @@ export interface Bridge {
   ask(ask: Ask): Promise<Answer>;
   tell(tell: Tell): void;
   listen(hear: (message: FromPlugin) => void): () => void;
+  /** The address of the picture with this name. */
+  pictureAt(name: string): string;
 }
 
 /** What the plugin puts into the page in place of the comment in index.html. */

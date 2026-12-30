@@ -34,6 +34,11 @@ const SKILLS: Skill[] = [
 const drawing = (inside: string, width = 1280, height = 800, ground = '#16324f') => `data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="sans-serif" fill="#fff"><rect width="100%" height="100%" fill="${ground}"/>${inside}</svg>`,
 )}`;
+/** What somebody could have pasted. */
+const pasted = new Map([
+  ['a1a1a1a1a1a1a1a1.png', drawing('<rect x="90" y="110" width="1100" height="560" rx="24" fill="#ffffff14"/><path d="M150 520L330 380 520 450 700 260 900 330 1120 190" fill="none" stroke="#7ba6ff" stroke-width="14"/><text x="150" y="740" font-size="54">Mon  Tue  Wed  Thu  Fri  Sat  Sun</text>')],
+  ['b2b2b2b2b2b2b2b2.png', drawing('<text x="450" y="560" font-size="260" text-anchor="middle">14.27°</text><text x="450" y="760" font-size="90" text-anchor="middle" fill="#ffd166">too many digits</text>', 900, 1300, '#4a2c40')],
+]);
 const arrow = (turn: number, colour = '#ffd166') => `<g transform="translate(640 380) rotate(${turn})"><circle r="230" fill="none" stroke="#ffffff44" stroke-width="6"/><path d="M0-190L70 120 0 70-70 120z" fill="${colour}"/></g>`;
 
 /** A tone that fades, as a sound file. */
@@ -79,11 +84,11 @@ const tasks = (): Omit<Task, 'seen'>[] => [
   { key: 't29', number: 29, place: 'Sensors', state: 'stuck', pane: true, text: 'Read the old rain gauge', slides: choices(),
     said: 'The gauge answers only with a password, and I found none in the project. I need it, or somebody who can reset the gauge.' },
   { key: 't35', number: 35, place: 'App', state: 'working', pane: true, since: minutes(3), text: 'Draw the week as one line\nToday is thicker than the other days.' },
-  { key: 't36', number: 36, place: 'Website', state: 'ready', text: 'Round the temperature to half degrees\nThen /submit it. See https://example.org/rounding (only the first part).' },
+  { key: 't36', number: 36, place: 'Website', state: 'ready', text: 'Round the temperature to half degrees\nThen /submit it. See https://example.org/rounding (only the first part).\n![](pictures/b2b2b2b2b2b2b2b2.png)' },
   { key: 't44', number: 44, place: 'App', state: 'ready', text: 'Set the units in one place\nEvery number of the app reads them from there.' },
   { key: 't45', number: 45, place: 'App', state: 'ready', text: 'Let the week be swiped sideways' },
   { key: 't46', number: 46, place: 'Docs', state: 'ready', text: 'Describe what the colours of the map mean' },
-  { key: 't37', number: null, place: 'Sensors', state: 'idea', text: 'Say when a sensor has been silent for an hour\nOnly once, and again when it is back.' },
+  { key: 't37', number: null, place: 'Sensors', state: 'idea', text: 'Say when a sensor has been silent for an hour\nOnly once, and again when it is back.\n![](pictures/a1a1a1a1a1a1a1a1.png) ![](pictures/b2b2b2b2b2b2b2b2.png)' },
   { key: 't38', number: null, place: 'Website', state: 'idea', text: 'Let visitors choose between °C and °F, and remember it for the next visit without asking for an account' },
   { key: 't39', number: null, place: 'Docs', state: 'idea', text: 'Explain how to hang up a sensor\nWith a drawing: **north side**, two metres high, never above a <b>dark</b> roof.' },
 ];
@@ -132,7 +137,7 @@ export function standIn(): Bridge {
       { name: 'App', note: 'The app is in `app/`. Try every change with “npm run demo” and look at it in both themes.', seen: '' },
       ...['Sensors', 'Website', 'Docs'].map((name) => ({ name, note: '', seen: '' })),
     ],
-    agents: { active: 0, limit: 3, most: 8 }, done: wanted.has('empty') ? 0 : 12,
+    agents: { active: 0, limit: 3, most: 8 }, pictures: '', done: wanted.has('empty') ? 0 : 12,
     onAccept: { how: (wanted.get('accept') ?? 'archive') as OnAccept, prompt: '' },
     auto: wanted.has('auto'), ...(wanted.has('rare') && { autoOff: 'Auto mode is off: an error stopped the agent of task 32 (rate_limit).', notCompared: 'The command claude was not found.', problem: '.claude-grid/board.json cannot be used: elsewhere.md is not in the project.' }),
   };
@@ -200,10 +205,11 @@ export function standIn(): Bridge {
     setTimeout(() => { delete state.comparing; publish(); }, 3000);
   };
 
-  const change = (ask: Ask): string | null => {
+  const change = (ask: Exclude<Ask, { do: 'picture' }>): string | null => {
     if (ask.do === 'auto') { state.auto = ask.on; delete state.autoOff; return null; }
     if (ask.do === 'limit') { state.agents.limit = ask.to; return null; }
     if (ask.do === 'onAccept') { state.onAccept = { how: ask.how, prompt: ask.prompt ?? state.onAccept.prompt }; return null; }
+    if (ask.do === 'add' && ask.text.startsWith('![](')) return 'Say in a few words what is to be done. They are the title of the task.';
     if (ask.do === 'add') {
       const task: Task = { seen: '', key: `t${next}`, number: ask.approve ? next : null, place: ask.place, state: ask.approve ? 'ready' : 'idea', text: ask.text };
       state.tasks.push(task);
@@ -327,6 +333,11 @@ export function standIn(): Bridge {
   return {
     first: { look, drafts: {}, open: null, buttons: wanted.has('buttons') ? [{ id: 'b1', name: 'Submit', prompt: '/submit' }] : [], state: picture() },
     ask: (ask) => new Promise<Answer>((resolve) => setTimeout(() => {
+      if (ask.do === 'picture') {
+        const picture = `${Math.floor(Math.random() * 0xffffffff).toString(16).padStart(16, '0')}.png`;
+        pasted.set(picture, `data:image/png;base64,${ask.data}`);
+        return resolve({ ok: true, picture });
+      }
       const error = change(ask);
       if (!error) publish();
       resolve(error ? { ok: false, error } : { ok: true });
@@ -339,5 +350,6 @@ export function standIn(): Bridge {
       ears.add(hear);
       return () => { ears.delete(hear); };
     },
+    pictureAt: (name) => pasted.get(name) ?? '',
   };
 }
