@@ -13,6 +13,8 @@ export interface BoardTools {
   /** How many tasks a category has. */
   counts: Record<string, number>;
   auto: boolean;
+  /** No agent is free for a message, or others wait for one already. */
+  full: boolean;
   skills: Skill[];
   buttons: OwnButton[];
   setButtons(buttons: OwnButton[]): void;
@@ -116,6 +118,7 @@ const GLYPHS: Record<Shown, React.ReactNode> = {
   ask: <><circle cx="9" cy="9" r="7" /><path d="M9 5.2v4.6M9 12.7v.1" /></>,
   stuck: <><circle cx="9" cy="9" r="7" /><path d="M5.8 9h6.4" /></>,
   check: <><circle cx="9" cy="9" r="7" /><path d="M5.8 9.3l2.3 2.3 4.2-4.8" /></>,
+  sent: <><circle cx="9" cy="9" r="7" /><path d="M7.7 5.6L5.6 7.7l2.1 2.1M5.9 7.7h4.3a2 2 0 0 1 0 4H8.4" /></>,
   leaving: <><circle cx="9" cy="9" r="7" /><path d="M5.8 9.3l2.3 2.3 4.2-4.8" /></>,
 };
 

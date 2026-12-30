@@ -86,6 +86,10 @@ const rare = (): Omit<Task, 'seen'>[] => [
   { key: 't32', number: 32, place: 'Website', state: 'ask', pane: true, since: minutes(1), text: 'Put the forecast on the website', permission: 'It wants to run `npm publish --dry-run`' },
   { key: 't33', number: 33, place: 'Sensors', state: 'ask', pane: true, since: minutes(12), text: 'Count how often the wind turns',
     questions: [{ question: 'Is a gust of one second a turn?', options: [{ label: 'Yes' }, { label: 'No' }] }] },
+  { key: 't42', number: 42, place: 'App', state: 'sent', pane: true, text: 'Show the moon as well', said: 'The moon is on the start page now, with its phase.',
+    sent: { message: 'Nice, but it is **too bright** at night.\nMake it half as bright, and /tidy when that is done.' } },
+  { key: 't43', number: 43, place: 'Sensors', state: 'check', pane: true, text: 'Name the sensors after their rooms', said: 'Every sensor has the name of its room now.',
+    sent: { message: 'The one in the attic is called "Room 7".', held: 'an error stopped the agent of task 32 (rate_limit).' } },
   { key: 't41', number: 41, place: 'Docs', state: 'idea', text: 'Draw the wiring of the rain gauge', hint: 'It is approved in the list, but not by you on this computer.' },
 ];
 
@@ -107,13 +111,15 @@ export function standIn(): Bridge {
   const ears = new Set<(message: FromPlugin) => void>();
   const steps = new Map<string, number>();
   const answered = new Set<string>(['t35']);
+  /** What a task was before it was sent back. */
+  const before = new Map<string, 'check' | 'stuck'>();
   let next = 40;
 
   const busy = () => state.tasks.filter((task) => task.state === 'working' || task.state === 'ask').length;
   const picture = (): BoardState => structuredClone({ ...state, agents: { active: busy(), limit: 3 } });
   const publish = () => ears.forEach((hear) => hear({ is: 'state', state: picture() }));
   const start = (task: Task) => {
-    Object.assign(task, { state: 'working', since: Date.now(), pane: true, said: undefined, slides: undefined, questions: undefined });
+    Object.assign(task, { state: 'working', since: Date.now(), pane: true, said: undefined, slides: undefined, questions: undefined, sent: undefined });
     steps.set(task.key, 0);
   };
 
@@ -156,10 +162,18 @@ export function standIn(): Bridge {
         start(task);
         return null;
       case 'accept': state.tasks = state.tasks.filter((one) => one !== task); state.done++; return null;
-      case 'back': Object.assign(task, { state: 'ready', held: 'An agent has begun with it before, so it waits until you start it.', said: undefined, slides: undefined, questions: undefined, since: undefined, pane: false }); return null;
+      case 'back': Object.assign(task, { state: 'ready', held: 'An agent has begun with it before, so it waits until you start it.', said: undefined, slides: undefined, questions: undefined, since: undefined, pane: false, sent: undefined }); return null;
+      case 'unsend':
+        if (!task.sent) return 'It was sent in the meantime.';
+        Object.assign(task, { state: task.state === 'sent' ? before.get(task.key) ?? 'check' : task.state, sent: undefined });
+        return null;
       case 'reply':
       case 'answer':
-        if (task.state !== 'ask' && busy() >= 3) return 'All 3 agents are busy. Send it when one of them is done.';
+        if (ask.do === 'reply' && (busy() >= 3 || state.tasks.some((one) => one.state === 'sent'))) {
+          if (task.state === 'check' || task.state === 'stuck') before.set(task.key, task.state);
+          Object.assign(task, { state: 'sent', sent: { message: ask.message } });
+          return null;
+        }
         answered.add(task.key);
         start(task);
     }
@@ -179,6 +193,8 @@ export function standIn(): Bridge {
         changed = true;
       }
     }
+    const sent = state.tasks.find((task) => task.state === 'sent');
+    if (sent && busy() < 3) { answered.add(sent.key); start(sent); changed = true; }
     const waiting = state.tasks.find((task) => task.state === 'ready' && !task.held);
     if (state.auto && waiting && busy() < 3) { start(waiting); changed = true; }
     if (changed) publish();

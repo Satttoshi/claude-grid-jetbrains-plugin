@@ -3,8 +3,11 @@
 
 export const VERSION = 4;
 
-/** `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. */
-export type TaskState = 'idea' | 'ready' | 'working' | 'ask' | 'check' | 'stuck';
+/**
+ * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
+ * back, and that waits for a free agent.
+ */
+export type TaskState = 'idea' | 'ready' | 'working' | 'ask' | 'check' | 'stuck' | 'sent';
 
 export interface Question {
   question: string;
@@ -50,6 +53,8 @@ export interface Task {
   hint?: string;
   /** Why auto mode does not start it, although it is approved. */
   held?: string;
+  /** What the user has sent back and no agent has got yet. `held` says why it did not go out: then it waits for the user. */
+  sent?: { message: string; held?: string };
   /** When the agent has started, in milliseconds. */
   since?: number;
   /** It has a pane, open or in the dock. */
@@ -126,7 +131,9 @@ export interface First {
 export type TaskAsk =
   | { do: 'edit'; key: string; text: string; place: string }
   | { do: 'approve' | 'unapprove' | 'remove' | 'start' | 'accept' | 'back'; key: string }
+  /** If no agent is free, the message goes out as soon as one is. Until then `unsend` takes it back. */
   | { do: 'reply'; key: string; message: string }
+  | { do: 'unsend'; key: string }
   | { do: 'answer'; key: string; answers: Record<string, string> };
 
 /** Changes something; the plugin may refuse. `seen` is what was on the page. */

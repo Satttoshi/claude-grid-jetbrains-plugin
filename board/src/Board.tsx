@@ -10,11 +10,12 @@ import { Tips, tip } from './Tips';
 const GROUPS: { name: string; states: Shown[] }[] = [
   { name: 'Waits for you', states: ['ask', 'check', 'stuck', 'leaving'] },
   { name: 'Working', states: ['working'] },
+  { name: 'Sent back', states: ['sent'] },
   { name: 'Approved', states: ['ready'] },
   { name: 'Ideas', states: ['idea'] },
 ];
 const ENTER: Partial<Record<Shown, string>> = {
-  idea: 'approves', ready: 'starts', working: 'goes to its pane', check: 'accepts', ask: 'answers', stuck: 'answers',
+  idea: 'approves', ready: 'starts', working: 'goes to its pane', check: 'accepts', ask: 'answers', stuck: 'answers', sent: 'takes it back',
 };
 /** A task that has just changed by itself is not what the finger was meant for. */
 const SETTLE_TIME = 600;
@@ -147,6 +148,20 @@ export function Board({ bridge }: { bridge: Bridge }) {
       case 'working': bridge.tell({ do: 'show', key, focus: true }); break;
       case 'ask': if (!task.answerable) bridge.tell({ do: 'show', key, focus: true }); else inRow('[data-choice]'); break;
       case 'stuck': inRow('textarea'); break;
+      case 'sent': {
+        const name = `reply ${key}`;
+        const edits = (on: boolean) => setModes((all) => (on ? { ...all, [key]: 'reply' } : without(all, key)));
+        choose(key);
+        // Before the plugin answers: the field that shows the text then reads it only once.
+        drafts.writeDraft(name, task.sent?.message ?? '');
+        edits(true);
+        void act({ do: 'unsend', key }).then((ok) => {
+          if (ok) return;
+          drafts.writeDraft(name, '');
+          edits(false);
+        });
+        break;
+      }
       case 'check': {
         const all = now.current.rows;
         const at = all.findIndex((entry) => entry.task.key === key);
@@ -158,7 +173,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
         void act({ do: 'accept', key }, 'leaving');
       }
     }
-  }, [act, bridge, choose]);
+  }, [act, bridge, choose, drafts]);
 
   const toggle = useCallback((key: string) => {
     const opens = open !== key;
@@ -188,9 +203,10 @@ export function Board({ bridge }: { bridge: Bridge }) {
   useEffect(() => { if (presented && !presenting) setPresented(null); }, [presented, presenting]);
   useEffect(() => bridge.tell({ do: 'present', on: presenting }), [bridge, presenting]);
 
+  const full = state.agents.active >= state.agents.limit || state.tasks.some((task) => task.state === 'sent');
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, ...drafts }),
-    [state.places, state.tasks, state.auto, skills, buttons, setButtons, mode, setMode, act, step, toggle, present, presenting, bridge, drafts],
+    () => ({ places: state.places, counts: count(state.tasks), auto: state.auto, full, skills, buttons, setButtons, mode, setMode, act, step, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, ...drafts }),
+    [state.places, state.tasks, state.auto, full, skills, buttons, setButtons, mode, setMode, act, step, toggle, present, presenting, bridge, drafts],
   );
 
   const keys = (event: KeyboardEvent<HTMLElement>) => {

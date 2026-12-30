@@ -6,7 +6,7 @@ import { Tiles } from './Slides';
 import { tip } from './Tips';
 
 const NAMES: Record<Shown, string> = {
-  idea: 'Idea', ready: 'Approved', working: 'Working', ask: 'Has a question', check: 'Finished', stuck: 'Stuck', leaving: 'Accepted',
+  idea: 'Idea', ready: 'Approved', working: 'Working', ask: 'Has a question', check: 'Finished', stuck: 'Stuck', sent: 'Sent back', leaving: 'Accepted',
 };
 const MEANS: Record<Shown, string> = {
   idea: 'No agent touches it before you approve it.',
@@ -15,9 +15,10 @@ const MEANS: Record<Shown, string> = {
   ask: 'The agent waits for your answer.',
   check: 'The agent says it is done. Try it, then accept it or send it back.',
   stuck: 'The agent cannot go on without your help.',
+  sent: 'Your message goes out as soon as an agent is free, before anything new.',
   leaving: 'It is done.',
 };
-const STEPS: Partial<Record<Shown, string>> = { idea: 'Approve', ready: 'Start', check: 'Accept', ask: 'Answer', stuck: 'Answer' };
+const STEPS: Partial<Record<Shown, string>> = { idea: 'Approve', ready: 'Start', check: 'Accept', ask: 'Answer', stuck: 'Answer', sent: 'Take back' };
 
 /** For a message to the agent. */
 export const HINTS = { check: 'What is wrong or missing?', stuck: 'Your answer, or what to try next' };
@@ -49,13 +50,16 @@ export function Row({ task, state, open, trouble, point }: {
           <Button main={open && state === 'check'} aria-label={`${name}: ${title}`} onClick={(event) => { if (event.detail < 2) step(task, state); }}>{name}</Button>
         )}
       </div>
-      {trouble && <p className="trouble" role="alert">{trouble}</p>}
+      {trouble ? <p className="trouble" role="alert">{trouble}</p> : isHeld(task, state) && <p className="trouble">Not sent yet: {task.sent?.held}</p>}
       <div className="body" inert={!open}>
         <div className="inner"><Body task={task} state={state} /></div>
       </div>
     </article>
   );
 }
+
+/** What was sent back did not go out, and waits for the user. */
+const isHeld = ({ sent }: Task, state: Shown) => sent?.held !== undefined && (state === 'check' || state === 'stuck');
 
 function Body({ task, state }: { task: Task; state: Shown }) {
   const { act, auto, buttons, places, present, presenting, setMode, tell, ...board } = useBoard();
@@ -88,6 +92,20 @@ function Body({ task, state }: { task: Task; state: Shown }) {
           </Buttons>
         </>
       )}
+      {(state === 'working' || state === 'ask') && task.sent && !task.sent.held && (
+        <>
+          <p className="quiet">Your message goes out after that:</p>
+          <p className="message"><Rich text={task.sent.message} /></p>
+        </>
+      )}
+      {state === 'sent' && (
+        <>
+          {task.said && <p className="said"><Rich text={task.said} /></p>}
+          {task.sent && <p className="message"><Rich text={task.sent.message} /></p>}
+          <p className="quiet">Goes out as soon as an agent is free, before anything new.</p>
+          {show && <Buttons>{show}</Buttons>}
+        </>
+      )}
       {state === 'working' && (
         <Buttons>
           {show}
@@ -109,7 +127,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
         <>
           {task.said && <p className="said"><Rich text={task.said} /></p>}
           <Tiles task={task} />
-          {mode === 'reply' ? <Reply task={task} hint={HINTS.check} />
+          {mode === 'reply' || isHeld(task, state) ? <Reply task={task} hint={HINTS.check} />
             : pressed ? <Reply key={pressed.id} task={task} button={pressed} hint="Anything to add? Enter sends it" />
               : mode?.startsWith('set:') ? <ButtonForm key={mode} id={mode.slice(4)} /> : (
                 <Buttons>
@@ -141,9 +159,29 @@ function Body({ task, state }: { task: Task; state: Shown }) {
 /** What a button of the user sends. A command such as `/submit` takes what follows on its own line. */
 const promptOf = ({ prompt }: OwnButton, more: string) => [prompt, more.trim()].filter(Boolean).join(/^\/\S+[^\n]*$/.test(prompt) ? ' ' : '\n\n');
 
-/** A message to the agent that has worked on it. A [button] of the user brings its prompt, so there is nothing to write. */
-export function Reply({ task, hint, button, children }: { task: Task; hint: string; button?: OwnButton; children?: ReactNode }) {
-  const { act, mode, setMode, writeDraft } = useBoard();
+interface ReplyProps { task: Task; hint: string; button?: OwnButton; children?: ReactNode }
+
+/** A message to the agent that has worked on it, or the one that did not go out. */
+export const Reply = (props: ReplyProps) => (props.task.sent ? <Unsent {...props} /> : <Message {...props} />);
+
+function Unsent({ task, children }: ReplyProps) {
+  const { act, full, step } = useBoard();
+  const message = task.sent?.message ?? '';
+  return (
+    <>
+      <p className="message"><Rich text={message} /></p>
+      <Buttons>
+        <Button main onClick={() => act({ do: 'reply', key: task.key, message }, full ? 'sent' : 'working')}>Send now</Button>
+        <Button onClick={() => step(task, 'sent')}>Take back</Button>
+        {children}
+      </Buttons>
+    </>
+  );
+}
+
+/** A [button] of the user brings its prompt, so there is nothing to write. */
+function Message({ task, hint, button, children }: ReplyProps) {
+  const { act, full, mode, setMode, writeDraft } = useBoard();
   const name = `${button ? `own:${button.id}` : 'reply'} ${task.key}`;
   const [text, setText] = useDraft(name);
   const send = async () => {
@@ -151,7 +189,7 @@ export function Reply({ task, hint, button, children }: { task: Task; hint: stri
     if (!message.trim()) return;
     const was = mode;
     setMode(null);
-    if (await act({ do: 'reply', key: task.key, message }, 'working')) writeDraft(name, '');
+    if (await act({ do: 'reply', key: task.key, message }, full ? 'sent' : 'working')) writeDraft(name, '');
     else setMode(was);
   };
   return (

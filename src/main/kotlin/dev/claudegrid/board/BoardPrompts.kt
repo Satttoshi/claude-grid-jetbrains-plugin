@@ -69,9 +69,11 @@ internal object BoardPrompts {
     /** The name of the pane. */
     fun title(task: ListedTask): String = "#${task.number} ${task.title.replace(Regex("[`*]"), "")}".let { if (it.length > MAX_TITLE) it.take(MAX_TITLE - 1).trimEnd() + "…" else it }
 
+    fun line(text: String): String = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+
     /** A report as one line for the list. */
     fun short(text: String): String {
-        val line = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+        val line = line(text)
         return if (line.length <= MAX_NOTE) line else line.take(MAX_NOTE).substringBeforeLast(' ') + " …"
     }
 

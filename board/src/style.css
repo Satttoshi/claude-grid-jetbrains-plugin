@@ -113,6 +113,8 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 .inner { padding: 0 .85rem .85rem 2.6rem; max-width: 44rem; display: grid; gap: .65rem; user-select: text; }
 .inner > .quiet:first-child { margin-top: -.25rem; }
 .said { max-height: 45vh; overflow: auto; }
+/* What the user has written to the agent. */
+.message { max-height: 45vh; overflow: auto; border-left: 2px solid var(--link); padding-left: .7rem; }
 
 .do { font-weight: 500; color: var(--link); background: none; border: 1px solid var(--line); border-radius: 7px; min-height: 2.15rem; padding: .2rem .8rem; white-space: nowrap; user-select: none; }
 .do:hover { border-color: var(--link); }
@@ -137,7 +139,7 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 .symbol { align-self: stretch; display: grid; place-items: center; }
 .glyph { width: 1.4rem; height: 1.4rem; overflow: visible; animation: pop .22s ease-out; }
 .glyph circle, .glyph path { fill: none; stroke: var(--quiet); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.ready .glyph circle, .working .glyph .turn { stroke: var(--link); }
+.ready .glyph circle, .working .glyph .turn, .sent .glyph :is(circle, path) { stroke: var(--link); }
 .ready .glyph .dot { fill: var(--link); stroke: none; }
 .glyph .turn { animation: turn 1s linear infinite; transform-origin: 9px 9px; }
 :is(.ask, .stuck) .glyph :is(circle, path) { stroke: var(--bad); }

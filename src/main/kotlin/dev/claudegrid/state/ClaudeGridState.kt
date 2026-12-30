@@ -1,5 +1,6 @@
 package dev.claudegrid.state
 
+import com.intellij.ide.SaveAndSyncHandler
 import com.intellij.openapi.components.BaseState
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.SimplePersistentStateComponent
@@ -94,6 +95,11 @@ class BoardTaskState : BaseState() {
     var since by property(0L)
     /** When the report was made that is noted in the list. */
     var noted by property(0L)
+    /** What the user has sent back while no agent was free. It goes out as soon as one is, the oldest first. */
+    var message by string()
+    var messageAt by property(0L)
+    /** Why [message] did not go out. Then it waits for the user. */
+    var messageHeld by string()
 }
 
 /** A button of the board that sends [prompt] to the agent of a finished task. */
@@ -122,5 +128,11 @@ class ClaudeGridState : SimplePersistentStateComponent<GridState>(GridState()) {
         const val MAX_PARALLEL = 8
 
         fun getInstance(project: Project): ClaudeGridState = project.service()
+
+        /**
+         * The IDE saves by itself only when the user pauses or goes elsewhere. What agents do while nobody is there has to
+         * survive a crash as well.
+         */
+        fun saveSoon(project: Project) = SaveAndSyncHandler.getInstance().scheduleProjectSave(project)
     }
 }

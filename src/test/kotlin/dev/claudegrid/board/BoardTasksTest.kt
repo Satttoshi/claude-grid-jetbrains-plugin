@@ -16,6 +16,7 @@ import dev.claudegrid.session.BOARD_OWNER
 import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ConversationTracker
+import dev.claudegrid.session.FakeTerminal
 import dev.claudegrid.session.SessionStatus
 import dev.claudegrid.session.SlideFiles
 import dev.claudegrid.session.Slides
@@ -206,11 +207,164 @@ class BoardTasksTest : GridApiTestCase() {
         assertSize(1, manager.sessions)
         report(first)
         val second = start("Paint")
-        assertTrue("its agent is free, but no other may work beside", ask("reply", shown("Water"), ""","message":"More"""")!!.startsWith("The agent is busy"))
-        manager.maxParallel = 2
+        memory.board = true
         does("reply", "Water", ""","message":"More"""")
-        assertEquals(2, manager.activeWorkers.size)
+        assertEquals("its agent is free, but no other may work beside", "sent" to 1, state("Water") to manager.activeWorkers.size)
+        manager.maxParallel = 2
+        settle()
+        assertEquals("the user allows more", "working" to 2, state("Water") to manager.activeWorkers.size)
         assertTrue(second in manager.activeWorkers)
+    }
+
+    // --- Sent back while no agent is free ---
+
+    /** The first task is done, and the only agent there may be works on another one, which is returned. */
+    private fun busy(): ClaudeSession {
+        memory.board = true
+        manager.maxParallel = 1
+        report(start("Water"))
+        add("Paint")
+        return start("Paint")
+    }
+
+    private fun sendBack(title: String, message: String) = does("reply", title, ""","message":"$message"""")
+    private fun sent(title: String) = shown(title).getAsJsonObject("sent")
+    private fun prompts() = terminals.flatMap { it.prompts }.map { it.substringBefore("\n") }
+
+    fun `test what is sent back waits for a free agent`() {
+        val other = busy()
+        val before = Files.readString(list)
+        sendBack("Water", "The red ones, too")
+        assertEquals("sent", state("Water"))
+        assertEquals("The red ones, too", sent("Water").string("message"))
+        assertEquals("the report is still there to read", "It is done.", shown("Water").string("said"))
+        assertEquals("nothing has happened yet", before, Files.readString(list))
+        assertEmpty(prompts())
+        assertEmpty("and nothing waits for the user", tasks.waiting())
+        assertNotNull(ask("accept", shown("Water")))
+
+        report(other)
+        assertEquals(listOf("working", "check"), listOf("Water", "Paint").map(::state))
+        assertEquals(listOf("The red ones, too"), prompts())
+        assertNull(sent("Water"))
+        assertTrue("sent back: The red ones, too" in Files.readString(list))
+        assertFalse("off, and not needed for that", memory.boardAuto)
+    }
+
+    fun `test what is sent back goes in its order, and before new tasks`() {
+        memory.board = true
+        manager.maxParallel = 1
+        report(start("Water"))
+        for (title in listOf("Paint", "Sweep")) { add(title); report(start(title)) }
+        add("Oil")
+        val agent = start("Oil")
+        add("Rake")
+        auto(true)
+        for (title in listOf("Sweep", "Water", "Paint")) sendBack(title, "More $title")
+        assertEquals(listOf("sent", "sent", "sent"), listOf("Sweep", "Water", "Paint").map(::state))
+        report(agent)
+        for (title in listOf("Sweep", "Water", "Paint")) {
+            assertEquals(title, listOf("working", "ready"), listOf(title, "Rake").map(::state))
+            assertEquals("More $title", (agent(title).requireTerminal as FakeTerminal).prompts.single().substringBefore("\n"))
+            report(agent(title))
+        }
+        assertEquals("working", state("Rake"))
+    }
+
+    fun `test what is sent back can be taken back`() {
+        val other = busy()
+        sendBack("Water", "The red ones, too")
+        does("unsend", "Water")
+        assertEquals("check", state("Water"))
+        report(other)
+        assertEquals("check", state("Water"))
+        assertEmpty(prompts())
+        assertEquals("It was sent in the meantime.", ask("unsend", shown("Water")))
+    }
+
+    fun `test a closed session is opened again once an agent is free`() {
+        val other = busy()
+        val agent = agent("Water")
+        manager.close(agent)
+        settle()
+        sendBack("Water", "The red ones, too")
+        assertFalse(agent.id in manager.sessions.map { it.id })
+        report(other)
+        assertEquals(agent.id, agent("Water").id)
+        assertTrue("The red ones, too" in promptOf(agent))
+    }
+
+    fun `test what is sent back waits until the user is done in the pane`() {
+        val other = busy()
+        sendBack("Water", "The red ones, too")
+        val agent = agent("Water")
+        hook(agent, "UserPromptSubmit")
+        report(other)
+        assertEquals("working" to "The red ones, too", state("Water") to sent("Water").string("message"))
+        assertEmpty(prompts())
+        report(agent)
+        assertEquals(listOf("The red ones, too"), prompts())
+    }
+
+    fun `test an error holds what is sent back, so that it does not run into it`() {
+        val other = busy()
+        sendBack("Water", "The red ones, too")
+        hook(other, "StopFailure", ""","error":"rate_limit"""")
+        settle()
+        assertEquals(listOf("check", "stuck"), listOf("Water", "Paint").map(::state))
+        assertEquals("an error stopped the agent of task 2 (rate_limit).", sent("Water").string("held"))
+        assertEquals(listOf("Water the roses" to true, "Paint" to false), tasks.waiting().map { it.title to it.unsent })
+        assertEmpty(prompts())
+        auto(true)
+        assertEquals("the user knows better", "working", state("Water"))
+        assertEquals(listOf("The red ones, too"), prompts())
+    }
+
+    fun `test a message that cannot be sent waits for the user`() {
+        val other = busy()
+        manager.close(agent("Water"))
+        manager.clearClosed()
+        settle()
+        val before = line("Water")
+        sendBack("Water", "The red ones, too")
+        val works = manager.terminalFactory
+        manager.terminalFactory = { _, _, _, _ -> error("no terminal") }
+        report(other)
+        assertEquals("no terminal", sent("Water").string("held"))
+        assertEquals("as it was before", before, line("Water"))
+        manager.terminalFactory = works
+        manager.sessions.filter { it.isDormant }.forEach { ConversationTracker.forget(it.id); manager.close(it) }
+        settle()
+        assertEquals("not by itself", "stuck", state("Water"))
+        sendBack("Water", sent("Water").string("message")!!)
+        assertEquals("working", state("Water"))
+        assertNull(sent("Water"))
+    }
+
+    fun `test a task that is put back keeps what was to be sent`() {
+        val other = busy()
+        sendBack("Water", "The red ones, too")
+        write(Files.readString(list).replace("- [?] Water", "- [!] Water"))
+        read()
+        assertEquals("ready", state("Water"))
+        assertEquals("  > ${java.time.LocalDate.now()}, sent back: The red ones, too", line("The red ones"))
+        report(other)
+        assertEmpty("whoever begins with it reads it", prompts())
+        assertTrue("sent back: The red ones, too" in promptOf(start("Water")))
+    }
+
+    fun `test what the board remembers is saved at once`() {
+        val state = ClaudeGridState.getInstance(project)
+        busy()
+        var before = state.stateModificationCount
+        fun saves(what: () -> Unit) {
+            what()
+            assertTrue(state.stateModificationCount > before)
+            before = state.stateModificationCount
+        }
+        saves { sendBack("Water", "The red ones, too") }
+        // It is the newest entry already, so nothing but its content changes.
+        saves { does("unsend", "Water") }
     }
 
     private fun auto(on: Boolean) {

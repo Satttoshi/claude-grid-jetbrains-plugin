@@ -55,7 +55,9 @@ class BoardSigns(private val project: Project) : Disposable {
         // Whoever has seen to it needs no reminder.
         for (name in notifications.keys.filter { now[it] == null || now[it] != old?.get(it) }) notifications.remove(name)?.expire()
         if (old == null || boardIsSeen()) return
-        waiting.filter { old[it.name] != it.state }.forEach(::tell)
+        // Usually one thing holds up all messages, so one notification about that is enough.
+        val (unsent, others) = waiting.filter { old[it.name] != it.state }.partition { it.unsent }
+        (others + unsent.take(1)).forEach(::tell)
     }
 
     private fun mark(on: Boolean) {
@@ -70,9 +72,10 @@ class BoardSigns(private val project: Project) : Disposable {
         ApplicationManager.getApplication().isActive && ClaudeGridToolWindowFactory.host(project)?.let { it.isShowing && it.boardVisible } == true
 
     private fun tell(task: BoardTasks.Waiting) {
-        val what = when (task.state) {
-            BoardTasks.Shown.ASK -> "An agent has a question"
-            BoardTasks.Shown.CHECK -> "An agent is done"
+        val what = when {
+            task.unsent -> "What you have sent back did not go out"
+            task.state == BoardTasks.Shown.ASK -> "An agent has a question"
+            task.state == BoardTasks.Shown.CHECK -> "An agent is done"
             else -> "An agent is stuck"
         }
         notifications[task.name] = NotificationGroupManager.getInstance().getNotificationGroup(GROUP)
