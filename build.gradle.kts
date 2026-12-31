@@ -79,6 +79,13 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.9.0</h3>
+            <ul>
+              <li>New: when you send a task back on the task board, its pane goes to the dock and makes room for the others. It
+                  comes back by itself as soon as its agent goes on with your message.</li>
+              <li>An accepted task that has to wait for a free agent, for example to merge its pull request, is treated the
+                  same way.</li>
+            </ul>
             <h3>1.8.0</h3>
             <ul>
               <li>New: a picture you paste into a text of the task board gets a number, as in Claude Code.
