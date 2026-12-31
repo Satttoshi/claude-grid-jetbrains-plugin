@@ -18,6 +18,10 @@ Tests: plain JUnit 4 for pure functions (`ClaudeTitleTest`), `BasePlatformTestCa
 
 Working rule: after every change run `./gradlew buildPlugin test`, then ask the user to test via `./gradlew runIde`.
 
+## Documentation
+
+`docs/` has the documentation, for users mostly in `grid.md`, `task-board.md`, `task-board-files.md` and `mcp.md`. A change that users notice updates its page in the same pull request. `README.md` only presents the plugin and links there; keep it short. `docs/marketplace/` has the texts and the order of the screenshots for the Marketplace page; `description.html` there is the only place for the plugin's description, the build puts it into `plugin.xml`.
+
 ## Commits
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<optional scope>): <description>`, with the description in the imperative mood and lower case, e.g. `fix(session): stop claude gracefully before reload`. Common types: `feat`, `fix`, `docs`, `test`, `refactor`, `build`, `ci`, `chore`. Mark breaking changes with `!` after the type/scope or a `BREAKING CHANGE:` footer.
