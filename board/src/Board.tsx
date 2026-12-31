@@ -59,6 +59,8 @@ function arrange(tasks: Task[], patches: Record<string, Patch>, moved: string[] 
   }).filter((group) => group.entries.length > 0);
 }
 
+/** Whether as many agents are at work as the user allows, or more. */
+const isFull = ({ agents: { active, limit } }: BoardState) => active >= limit;
 const count = (tasks: Task[]) => tasks.reduce<Record<string, number>>((all, { place }) => ({ ...all, [place]: (all[place] ?? 0) + 1 }), {});
 const sleep = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
 const without = <T,>(all: Record<string, T>, key: string) => Object.fromEntries(Object.entries(all).filter(([name]) => name !== key));
@@ -83,6 +85,8 @@ export function Board({ bridge }: { bridge: Bridge }) {
   /** The task that is named by a link the pointer is on. */
   const [hinted, setHinted] = useState<string | null>(null);
   const [presented, setPresented] = useState<{ key: string; at: number } | null>(null);
+  /** The task that was to start while all agents were busy. The next time it starts anyway. */
+  const [asked, setAsked] = useState<string | null>(null);
   const still = useStill(look);
   useLook(look);
 
@@ -91,15 +95,19 @@ export function Board({ bridge }: { bridge: Bridge }) {
   const ready = rows.filter((entry) => entry.state === 'ready').map(({ task }) => task.key);
   // What auto mode goes past has no number: it would only seem to be the next.
   const order = rows.filter(({ task, state: shown }) => shown === 'ready' && !(state.auto && task.held)).map(({ task }) => task.key).join('\n');
+  // Once an agent is free, or the task is at work, there is nothing to ask any more.
+  const overLimit = isFull(state) && rows.some(({ task, state: shown }) => task.key === asked && (shown === 'ready' || shown === 'sent')) ? asked : null;
+  useEffect(() => { if (asked && !overLimit) setAsked(null); }, [asked, overLimit]);
   const changed = useRef(new Map<string, number>());
   const drafts = useDrafts(bridge);
 
   // The newest values for what is called later, by the plugin or after an answer.
-  const now = useRef({ state, groups, rows, ready });
-  now.current = { state, groups, rows, ready };
+  const now = useRef({ state, groups, rows, ready, overLimit });
+  now.current = { state, groups, rows, ready, overLimit };
 
   const choose = useCallback((key: string | null) => {
     setOpen(key);
+    setAsked((asked) => (asked === key ? asked : null));
     // Why something was refused is no longer of interest once the user goes on elsewhere.
     setTroubles((all) => (Object.keys(all).some((name) => name !== key) ? {} : all));
     bridge.tell({ do: 'open', key });
@@ -172,7 +180,14 @@ export function Board({ bridge }: { bridge: Bridge }) {
     switch (shown) {
       case 'idea': choose(key); setNews('Approved'); void act({ do: 'approve', key }, 'ready'); break;
       case 'ready':
-      case 'sent': choose(key); setNews('Started'); void act({ do: 'start', key }, 'working'); break;
+      case 'sent': {
+        choose(key);
+        const anyway = isFull(now.current.state);
+        if (anyway && now.current.overLimit !== key) { setAsked(key); break; }
+        setNews('Started');
+        void act({ do: 'start', key, anyway }, 'working');
+        break;
+      }
       case 'working': bridge.tell({ do: 'show', key, focus: true }); break;
       case 'ask': if (!task.answerable) bridge.tell({ do: 'show', key, focus: true }); else inRow('[data-choice]'); break;
       case 'stuck': inRow(task.questions ? '[data-choice]' : 'textarea'); break;
@@ -256,8 +271,8 @@ export function Board({ bridge }: { bridge: Bridge }) {
   useEffect(() => bridge.tell({ do: 'present', on: presenting }), [bridge, presenting]);
 
   const tools = useMemo<BoardTools>(
-    () => ({ places: state.places, counts: count(state.tasks), named: new Set(state.tasks.flatMap(({ links }) => links?.map(({ number }) => number) ?? [])), placeOf: (key) => order.split('\n').indexOf(key) + 1, hint: setHinted, auto: state.auto, onAccept: state.onAccept, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, pictureAt: bridge.pictureAt, ...drafts }),
-    [state.places, state.tasks, order, state.auto, state.onAccept, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, bridge, drafts],
+    () => ({ places: state.places, counts: count(state.tasks), named: new Set(state.tasks.flatMap(({ links }) => links?.map(({ number }) => number) ?? [])), placeOf: (key) => order.split('\n').indexOf(key) + 1, hint: setHinted, auto: state.auto, agents: state.agents, overLimit, onAccept: state.onAccept, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, tell: bridge.tell, ask: bridge.ask, pictureAt: bridge.pictureAt, ...drafts }),
+    [state.places, state.tasks, order, state.auto, state.agents, overLimit, state.onAccept, skills, buttons, setButtons, mode, setMode, act, step, takeBack, toggle, present, presenting, bridge, drafts],
   );
 
   /** With Alt and an arrow the chosen task moves among the approved ones. */
@@ -277,7 +292,9 @@ export function Board({ bridge }: { bridge: Bridge }) {
     const target = event.target as HTMLElement;
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (mode && target.closest('.row')) {
+      if (overLimit && target.closest('.row')) {
+        setAsked(null);
+      } else if (mode && target.closest('.row')) {
         setMode(null);
         if (open) titleButton(open)?.focus();
       } else {
@@ -330,7 +347,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
         </div>
         <footer>
           {where === 'idea' ? <><Key name="Enter" does="adds it" /><Key name={`${CTRL} Enter`} does="approves it, too" /><Key name={`${CTRL} V`} does="adds a screenshot" wide /></> : (
-            <>{rows.length > 0 && <Key name="↑ ↓" does="choose" />}{chosen && <Key name="Enter" does={(chosen.state === 'ask' && !chosen.task.answerable ? ENTER.working : ENTER[chosen.state]) ?? ''} />}{chosen?.state === 'ready' && ready.length > 1 && <Key name={`${ALT} ↑ ↓`} does="moves" />}{where && chosen?.state !== 'ready' && <Key name="Esc" does="back" />}</>
+            <>{rows.length > 0 && <Key name="↑ ↓" does="choose" />}{chosen && <Key name="Enter" does={overLimit ? 'starts anyway' : (chosen.state === 'ask' && !chosen.task.answerable ? ENTER.working : ENTER[chosen.state]) ?? ''} />}{chosen?.state === 'ready' && ready.length > 1 && !overLimit && <Key name={`${ALT} ↑ ↓`} does="moves" />}{where && (overLimit || chosen?.state !== 'ready') && <Key name="Esc" does={overLimit ? 'cancels' : 'back'} />}</>
           )}
           {state !== NOTHING && <span className="done">{state.done} done</span>}
         </footer>
@@ -366,7 +383,7 @@ function Bar({ state, limit, setAuto, setLimit }: { state: BoardState; limit: nu
       </label>
       <div className="agents" role="group" aria-label="Agents">
         <span className="count" {...tip('Agents', 'Each dot is an agent that can work at the same time. A filled one is at work. − and + change how many there are.')}>
-          <span aria-hidden="true">{Array.from({ length: limit }, (_, at) => <i key={at} className={at < active ? 'on' : ''} />)}</span>
+          <span aria-hidden="true">{Array.from({ length: Math.min(Math.max(limit, active), most) }, (_, at) => <i key={at} className={at < active ? 'on' : ''} />)}</span>
           {active} of {limit} {limit === 1 ? 'agent' : 'agents'}
         </span>
         <span className="steps">

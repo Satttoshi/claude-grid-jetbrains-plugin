@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 13;
+export const VERSION = 14;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
@@ -120,7 +120,7 @@ export interface BoardState {
   /** Those of one state in their order: the approved ones as they are to start, all others as in the list. */
   tasks: Task[];
   places: Place[];
-  /** `limit`: how many may work at the same time, from 1 to `most`. The user can lower it below those that are `active`. */
+  /** `limit`: how many may work at the same time, from 1 to `most`. More can be `active`: the user can lower it, or start one anyway. */
   agents: { active: number; limit: number; most: number };
   /** The address of the pictures that texts name, up to their names. */
   pictures: string;
@@ -186,7 +186,9 @@ export interface First {
 /** Changes one task. */
 export type TaskAsk =
   | { do: 'edit'; key: string; text: string; place: string }
-  | { do: 'approve' | 'unapprove' | 'remove' | 'start' | 'back'; key: string }
+  | { do: 'approve' | 'unapprove' | 'remove' | 'back'; key: string }
+  /** Refused while as many agents are at work as the user allows, unless they want it `anyway`. */
+  | { do: 'start'; key: string; anyway?: boolean }
   /** With `only` it goes to the archive, whatever else should happen then. */
   | { do: 'accept'; key: string; only?: boolean }
   /** The message goes out once the task is started, by the user or in auto mode. Until then `unsend` takes it back. */

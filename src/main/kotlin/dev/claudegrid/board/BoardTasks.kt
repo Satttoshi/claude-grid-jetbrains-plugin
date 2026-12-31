@@ -868,12 +868,15 @@ class BoardTasks(private val project: Project) : Disposable {
         compareAgain()
     }
 
-    /** Gives an approved task to a new agent, or one that was sent back to the agent that knows it. */
+    /**
+     * Gives an approved task to a new agent, or one that was sent back to the agent that knows it. The limit is there for what
+     * starts by itself: the user can go beyond it with `anyway`, which the page sends once it has warned them.
+     */
     private fun start(ask: JsonObject) {
-        onEdt {
+        if (ask["anyway"]?.asBoolean != true) onEdt {
             val limit = manager.maxParallel
             if (manager.freeWorkers == 0) {
-                throw BoardProblem(if (limit == 1) "The agent is busy. Start it when it is done." else "All $limit agents are busy. Start it when one of them is done.")
+                throw BoardProblem("${if (limit == 1) "The agent is" else "All $limit agents are"} busy by now. Start it again if you want it anyway.")
             }
         }
         var sentBack = false

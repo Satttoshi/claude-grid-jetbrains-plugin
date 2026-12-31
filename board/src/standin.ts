@@ -262,7 +262,7 @@ export function standIn(): Bridge {
       case 'edit': task.text = ask.text; task.place = ask.place; return null;
       case 'remove': state.tasks = state.tasks.filter((one) => one !== task); return null;
       case 'start':
-        if (busy() >= state.agents.limit) return state.agents.limit === 1 ? 'The agent is busy. Start it when it is done.' : `All ${state.agents.limit} agents are busy. Start it when one of them is done.`;
+        if (!ask.anyway && busy() >= state.agents.limit) return `${state.agents.limit === 1 ? 'The agent is' : `All ${state.agents.limit} agents are`} busy by now. Start it again if you want it anyway.`;
         // Whoever was sent back has asked its question before.
         if (task.sent) answered.add(task.key);
         start(task);

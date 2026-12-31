@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { acceptMeans, doesOnAccept } from './Accept';
-import type { OwnButton, Question, Task, TaskLink } from './bridge';
+import type { BoardState, OwnButton, Question, Task, TaskLink } from './bridge';
 import { Field } from './Field';
 import { lastPicture, PictureField } from './Pictures';
 import { Button, Buttons, Glyph, Link, PlaceName, Places, PullRequest, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
@@ -46,6 +46,10 @@ function restOfIt({ accepted, sent }: Task, state: Shown, auto: boolean) {
   return auto ? `You have accepted it. As soon as an agent may work, ${rest}.` : `You have accepted it, but all agents were busy. Once you start it, ${rest}.`;
 }
 
+/** Why a task does not start with the first click. Without pull requests one more agent is one more in the same folder. */
+const allBusy = ({ active, limit }: BoardState['agents'], onAccept: BoardState['onAccept']) =>
+  `${active === 1 ? 'An agent is' : `${active} agents are`} at work already, and your limit is ${limit}. You can start it anyway${onAccept.how === 'merge' ? '' : ', but all agents share one folder'}.`;
+
 /** What an approved task waits for. It can be removed: the user knows better. */
 function Ties({ task }: { task: Task }) {
   const { act, hint } = useBoard();
@@ -72,11 +76,12 @@ function Ties({ task }: { task: Task }) {
 export function Row({ task, state, open, hinted, trouble, point }: {
   task: Task; state: Shown; open: boolean; hinted: boolean; trouble: string | undefined; point: (key: string | null) => void;
 }) {
-  const { auto, mode, named, onAccept, placeOf, step, toggle } = useBoard();
+  const { agents, auto, mode, named, onAccept, overLimit, placeOf, step, toggle } = useBoard();
   const title = titleOf(task.text);
   // An open question has its answers right below, so there is no step to take first.
   const inPane = state === 'ask' && !task.answerable;
-  const name = open && (state === 'ask' || state === 'stuck') ? undefined : inPane ? 'Show' : STEPS[state];
+  const over = overLimit === task.key;
+  const name = open && (state === 'ask' || state === 'stuck') ? undefined : inPane ? 'Show' : over ? 'Start anyway' : STEPS[state];
   // Not while its text is being changed: that is why it waits then.
   const held = state === 'ready' && auto && !(open && mode === 'edit') ? task.held : undefined;
   return (
@@ -100,15 +105,16 @@ export function Row({ task, state, open, hinted, trouble, point }: {
         {task.number !== null && (state === 'ready' || named.has(task.number)) && <span className="number">#{task.number}</span>}
         {state === 'working' && task.since !== undefined && <Since time={task.since} />}
         {name && (
-          // The second click of a double click would start what the first one has approved.
+          // The second click of a double click would start what the first one has approved, or go beyond the limit unread.
           <Button
-            main={open && state === 'check'} aria-label={`${name}: ${title}`} onClick={(event) => { if (event.detail < 2) step(task, state); }}
+            main={open && state === 'check'} bad={over} aria-label={`${name}: ${title}`} onClick={(event) => { if (event.detail < 2) step(task, state); }}
             {...(state === 'check' && tip('Accept', acceptMeans(task, onAccept.how)))}
           >{name}</Button>
         )}
       </div>
       {held && <p className="held">{held}</p>}
       {state === 'ready' && <Ties task={task} />}
+      {over && <p className="trouble" role="alert">{allBusy(agents, onAccept)}</p>}
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
       <div className="body" inert={!open}>
         <div className="inner"><Body task={task} state={state} /></div>
