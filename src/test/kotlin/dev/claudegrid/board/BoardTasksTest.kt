@@ -290,6 +290,69 @@ class BoardTasksTest : GridApiTestCase() {
         assertTrue("sent back: The red ones, too" in Files.readString(list))
     }
 
+    fun `test the pane of a task that is sent back is in the dock until its agent goes on`() {
+        val other = busy()
+        val agent = agent("Water")
+        manager.restore(agent)
+        assertEquals("the user has looked at it", agent.id, manager.focusedId)
+        sendBack("Water", "The red ones, too")
+        assertTrue(agent.minimized)
+        assertFalse(agent.needsAttention)
+        assertEquals(other.id, manager.focusedId)
+
+        manager.restore(agent)
+        read()
+        assertFalse("the user wants to see it", agent.minimized)
+        manager.minimize(agent)
+        report(other, outcome = "blocked")
+        assertFalse(other.minimized)
+        sendBack("Paint", "Blue")
+        assertTrue("one that could not go on as well", other.minimized)
+
+        manager.focusedId = null
+        does("start", "Water")
+        assertEquals(listOf(false, true), listOf(agent, other).map { it.minimized })
+        assertNull("nobody loses the focus", manager.focusedId)
+        report(agent)
+        assertTrue(agent.minimized && agent.needsAttention)
+        sendBack("Water", "And the white ones")
+        assertTrue(agent.minimized)
+        assertFalse("the user has just dealt with it", agent.needsAttention)
+    }
+
+    fun `test in auto mode a pane is only put away if its task has to wait`() {
+        val other = busy()
+        auto(true)
+        val agent = agent("Water")
+        manager.restore(agent)
+        sendBack("Water", "The red ones, too")
+        assertTrue("no agent is free", agent.minimized)
+        report(other)
+        assertEquals("working" to false, state("Water") to agent.minimized)
+
+        manager.maxParallel = 2
+        manager.restore(other)
+        var flickers = false
+        project.messageBus.connect(testRootDisposable).subscribe(ClaudeGridListener.TOPIC, object : ClaudeGridListener {
+            override fun structureChanged() { if (other.minimized) flickers = true }
+        })
+        sendBack("Paint", "Blue")
+        assertEquals("working" to false, state("Paint") to other.minimized)
+        assertFalse(flickers)
+    }
+
+    fun `test the pane of an accepted task is in the dock until its agent does the rest`() {
+        memory.boardOnAccept = OnAccept.COMMIT
+        val other = busy()
+        val agent = agent("Water")
+        manager.restore(agent)
+        does("accept", "Water")
+        assertEquals("sent" to true, state("Water") to agent.minimized)
+        report(other)
+        does("start", "Water")
+        assertEquals("working" to false, state("Water") to agent.minimized)
+    }
+
     fun `test auto mode goes on with what is sent back as soon as an agent is free`() {
         val other = busy()
         auto(true)

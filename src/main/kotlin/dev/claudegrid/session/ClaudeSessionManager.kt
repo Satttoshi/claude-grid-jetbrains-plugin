@@ -826,6 +826,18 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         if (focusNext) focusedSession?.let { publisher.focusRequested(it) }
     }
 
+    /**
+     * Nobody is at work in [session] and the user has dealt with what it came to, so it waits in the dock and asks for no
+     * attention. They keep the focus they have.
+     */
+    fun putAway(session: ClaudeSession) {
+        minimize(session, focusNext = false)
+        if (!session.needsAttention) return
+        // It was in the dock before.
+        session.needsAttention = false
+        publisher.sessionUpdated(session)
+    }
+
     /** Brings a minimized session back to its grid slot; a dormant one (after a restart) resumes its conversation now. */
     fun restore(session: ClaudeSession) {
         if (session !in _sessions) return
