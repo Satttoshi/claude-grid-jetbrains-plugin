@@ -79,6 +79,16 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.7.0</h3>
+            <ul>
+              <li>New: ideas and approved tasks can be told apart at a glance on the task board. An idea has a dashed amber
+                  circle and an amber "Approve", an approved task a solid blue circle with its number.</li>
+              <li>While auto mode is on, the heading of the ideas says that it does not start them.</li>
+              <li>Tasks you have sent back, or accepted while their agent still has something to do, have a solid circle as
+                  well: solid waits for an agent, an outline waits for you.</li>
+              <li>The amber can be changed as <code>idea</code> among the colours in
+                  <code>.claude-grid/board.json</code>.</li>
+            </ul>
             <h3>1.6.0</h3>
             <ul>
               <li>New: paste a screenshot into the text fields of the task board, with <code>Cmd+V</code> or
