@@ -81,6 +81,15 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.12.0</h3>
+            <ul>
+              <li>New: the task board has a small archive. A click on "... done" at the bottom of the board lists the tasks you
+                  have accepted, newest first, and "Bring back" undoes the Accept: the task waits for you again with its
+                  report and slides, and "Send back" goes to the same agent.</li>
+              <li>What an agent has already committed or merged stays as it is. Tasks you have accepted with an older version
+                  come back without their slides, and a new agent takes them over.</li>
+              <li>The slides of the last ten accepted tasks are kept for this, and the list shows the last 100 tasks.</li>
+            </ul>
             <h3>1.11.0</h3>
             <ul>
               <li>New: you can start a task on the task board even if all agents are busy. The board warns you first and the
