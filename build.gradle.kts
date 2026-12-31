@@ -79,6 +79,18 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.8.0</h3>
+            <ul>
+              <li>New: a picture you paste into a text of the task board gets a number, as in Claude Code.
+                  <code>[Image #1]</code> stands where your cursor was, and the picture below the text has the same number, so
+                  you can say which one you mean. The agent is told the number as well.</li>
+              <li>Within a task the numbers go on in later edits, messages and answers. Pictures from older versions have no
+                  number and work as before.</li>
+              <li>Backspace deletes the whole <code>[Image #1]</code> and leaves the picture; the cross on the picture removes
+                  both.</li>
+              <li>If you paste a picture first and write below it, those words become the title of the idea.</li>
+              <li>When you open a text of the board to change it, the cursor is at its end.</li>
+            </ul>
             <h3>1.7.0</h3>
             <ul>
               <li>New: ideas and approved tasks can be told apart at a glance on the task board. An idea has a dashed amber
