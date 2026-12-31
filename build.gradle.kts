@@ -81,6 +81,12 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.10.1</h3>
+            <ul>
+              <li>The plugin has a <a href="https://github.com/Satttoshi/claude-grid-jetbrains-plugin/tree/main/docs">documentation</a>
+                  now, with pages about the grid, the task board and the MCP server, and a new description. Nothing changes
+                  in how it works.</li>
+            </ul>
             <h3>1.10.0</h3>
             <ul>
               <li>New: a task on the task board links to the pull request its agent has opened, whether the board, the
