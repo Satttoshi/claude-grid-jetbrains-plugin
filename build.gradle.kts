@@ -81,6 +81,13 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.11.0</h3>
+            <ul>
+              <li>New: you can start a task on the task board even if all agents are busy. The board warns you first and the
+                  button becomes "Start anyway"; a second click starts the task beyond your limit. This works for tasks you
+                  have sent back as well.</li>
+              <li>The limit still holds for auto mode and for sessions that agents start themselves.</li>
+            </ul>
             <h3>1.10.1</h3>
             <ul>
               <li>The plugin has a <a href="https://github.com/Satttoshi/claude-grid-jetbrains-plugin/tree/main/docs">documentation</a>
