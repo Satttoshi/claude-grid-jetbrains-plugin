@@ -79,6 +79,14 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.10.0</h3>
+            <ul>
+              <li>New: a task on the task board links to the pull request its agent has opened, whether the board, the
+                  instructions of the project or the task asked for one. A click on the symbol in its row opens it in your
+                  browser, and so does the link in the open task and at the top of its slides.</li>
+              <li>The link stays when you send the task back or put it back, and the archive keeps the address. Tasks that
+                  were reported with an older version get it with their next report.</li>
+            </ul>
             <h3>1.9.0</h3>
             <ul>
               <li>New: when you send a task back on the task board, its pane goes to the dock and makes room for the others. It
