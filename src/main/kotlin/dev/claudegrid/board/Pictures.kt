@@ -8,8 +8,8 @@ import java.security.MessageDigest
 
 /**
  * The pictures the user has pasted into a text of the board. They lie in a folder beside the [list], and the text names them as
- * Markdown does: `![](pictures/3fa91c02d5e6b7a8.png)`. So a picture goes wherever its text goes. Its name is made of its content:
- * whoever approves the text approves the picture as well.
+ * Markdown does: `![Image #1](pictures/3fa91c02d5e6b7a8.png)`. So a picture goes wherever its text goes. Its name is made of its
+ * content: whoever approves the text approves the picture as well. Where the words mean it, they say `[Image #1]`, as in Claude Code.
  */
 internal class Pictures(list: Path) {
     private val folder: Path = list.resolveSibling(FOLDER)
@@ -41,24 +41,34 @@ internal class Pictures(list: Path) {
         runCatching { find(name)?.let(Files::deleteIfExists) }
     }
 
-    /** What an agent is told instead of [text]: the whole path, since it may work in another folder, and what it is. */
+    /**
+     * What an agent is told instead of [text]: the whole path, since it may work in another folder, and what it is. The number
+     * stays, because the words name the picture by it.
+     */
     fun forAgent(text: String): String = REFERENCE.replace(text) { reference ->
-        find(reference.groupValues[1])?.let { "[A picture from the user, look at it with the Read tool: `$it`]" }
-            ?: "[A picture from the user that is missing on this computer. Say so in your report.]"
+        val (number, name) = reference.destructured
+        val what = if (number.isEmpty()) "A picture from the user" else "Image #$number, a picture from the user"
+        find(name)?.let { "[$what, look at it with the Read tool: `$it`]" } ?: "[$what that is missing on this computer. Say so in your report.]"
     }
 
     companion object {
         private const val FOLDER = "pictures"
 
-        /** As `PICTURE` in board/src/bridge.ts. */
-        internal const val PATTERN = """!\[[^\]\n]*\]\(pictures\/([0-9a-f]{16}\.(?:png|jpg))\)"""
+        /** As `PICTURE` and `MENTION` in board/src/bridge.ts. */
+        internal const val PATTERN = """!\[(?:Image #(\d{1,3})|[^\]\n]*)\]\(pictures\/([0-9a-f]{16}\.(?:png|jpg))\)"""
+        internal const val MENTION_PATTERN = """\[Image #(\d{1,3})\]"""
         private val REFERENCE = Regex(PATTERN)
+        private val MENTION = Regex(MENTION_PATTERN)
         private val NAME = Regex("""[0-9a-f]{16}\.(?:png|jpg)""")
 
         /** The names of the pictures in [text]. */
-        fun named(text: String): Set<String> = REFERENCE.findAll(text).mapTo(mutableSetOf()) { it.groupValues[1] }
+        fun named(text: String): Set<String> = REFERENCE.findAll(text).mapTo(mutableSetOf()) { it.groupValues[2] }
 
-        fun without(text: String): String = REFERENCE.replace(text, "")
+        /** The highest number that a picture has in [text], or 0. */
+        fun last(text: String): Int = MENTION.findAll(text).maxOfOrNull { it.groupValues[1].toInt() } ?: 0
+
+        /** The words of [text], without the pictures and what stands for them. */
+        fun without(text: String): String = MENTION.replace(REFERENCE.replace(text, ""), "")
 
         private fun endingOf(data: ByteArray): String? {
             fun starts(vararg bytes: Int) = data.size > bytes.size && bytes.indices.all { data[it] == bytes[it].toByte() }

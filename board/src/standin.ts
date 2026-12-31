@@ -88,7 +88,7 @@ const tasks = (): Omit<Task, 'seen'>[] => [
   { key: 't44', number: 44, place: 'App', state: 'ready', text: 'Set the units in one place\nEvery number of the app reads them from there.' },
   { key: 't45', number: 45, place: 'App', state: 'ready', text: 'Let the week be swiped sideways' },
   { key: 't46', number: 46, place: 'Docs', state: 'ready', text: 'Describe what the colours of the map mean' },
-  { key: 't37', number: null, place: 'Sensors', state: 'idea', text: 'Say when a sensor has been silent for an hour\nOnly once, and again when it is back.\n![](pictures/a1a1a1a1a1a1a1a1.png) ![](pictures/b2b2b2b2b2b2b2b2.png)' },
+  { key: 't37', number: null, place: 'Sensors', state: 'idea', pictures: 2, text: 'Say when a sensor has been silent for an hour\nOnly once, and again when it is back. The gap in [Image #1] is one, the number in [Image #2] is not.\n![Image #1](pictures/a1a1a1a1a1a1a1a1.png) ![Image #2](pictures/b2b2b2b2b2b2b2b2.png)' },
   { key: 't38', number: null, place: 'Website', state: 'idea', text: 'Let visitors choose between °C and °F, and remember it for the next visit without asking for an account' },
   { key: 't39', number: null, place: 'Docs', state: 'idea', text: 'Explain how to hang up a sensor\nWith a drawing: **north side**, two metres high, never above a <b>dark</b> roof.' },
 ];
@@ -334,8 +334,10 @@ export function standIn(): Bridge {
     first: { look, drafts: {}, open: null, buttons: wanted.has('buttons') ? [{ id: 'b1', name: 'Submit', prompt: '/submit' }] : [], state: picture() },
     ask: (ask) => new Promise<Answer>((resolve) => setTimeout(() => {
       if (ask.do === 'picture') {
-        const picture = `${Math.floor(Math.random() * 0xffffffff).toString(16).padStart(16, '0')}.png`;
-        pasted.set(picture, `data:image/png;base64,${ask.data}`);
+        const data = `data:image/png;base64,${ask.data}`;
+        // The same picture has the same name.
+        const picture = [...pasted].find(([, one]) => one === data)?.[0] ?? `${Math.floor(Math.random() * 0xffffffff).toString(16).padStart(16, '0')}.png`;
+        pasted.set(picture, data);
         return resolve({ ok: true, picture });
       }
       const error = change(ask);

@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 11;
+export const VERSION = 12;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
@@ -24,9 +24,12 @@ export interface Question {
 
 /**
  * How a text of the user names a picture that was pasted into it: as in Markdown, with the way from the list to the file. The
- * group is its name for `Bridge.pictureAt`.
+ * groups are its number, which those of older versions do not have, and its name for `Bridge.pictureAt`.
  */
-export const PICTURE = /!\[[^\]\n]*\]\(pictures\/([0-9a-f]{16}\.(?:png|jpg))\)/;
+export const PICTURE = /!\[(?:Image #(\d{1,3})|[^\]\n]*)\]\(pictures\/([0-9a-f]{16}\.(?:png|jpg))\)/;
+
+/** Stands in the words for the picture with this number, as in Claude Code. */
+export const MENTION = /\[Image #(\d{1,3})\]/;
 
 /** Something to look at or listen to. `before` is the same as it was before the agent has changed it. */
 export interface Exhibit {
@@ -68,6 +71,8 @@ export interface Task {
   state: TaskState;
   /** The first line is the title. */
   text: string;
+  /** The highest number of a picture in what the user has written about it so far, also in messages that are not here. */
+  pictures?: number;
   /** The user has accepted it, and its agent does this before it goes to the archive. */
   accepted?: OnAccept;
   /** No agent on this computer has worked on this text, so accepting it only takes it to the archive. */

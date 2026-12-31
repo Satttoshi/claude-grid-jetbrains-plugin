@@ -813,9 +813,12 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private fun limited(text: String) = text.also { if (it.length > MAX_TEXT) throw BoardProblem("That is too long. Put the details into a file and name it here.") }
 
-    /** A text of the user as a task holds it. Its first line is the title. */
-    private fun taskText(text: String) = TaskList.clean(limited(text)).also {
-        if (Pictures.without(it.substringBefore('\n')).isBlank()) throw BoardProblem("Say in a few words what is to be done. They are the title of the task.")
+    /** A text of the user as a task holds it. Its first line is the title, so what only stands for a picture is no line of its own there. */
+    private fun taskText(text: String): String {
+        val lines = TaskList.clean(limited(text)).split('\n')
+        val first = lines.indexOfFirst { Pictures.without(it).isNotBlank() }
+        if (first < 0 || lines.take(first).any { Pictures.named(it).isNotEmpty() }) throw BoardProblem("Say in a few words what is to be done. They are the title of the task.")
+        return (listOf(lines.take(first + 1).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }) + lines.drop(first + 1)).joinToString("\n")
     }
 
     private fun nextNumber(list: TaskList) = TaskFiles(checkNotNull(known).settings.tasks).nextNumber(list)
@@ -992,6 +995,7 @@ class BoardTasks(private val project: Project) : Disposable {
             this.accepted = accepted
             sending = false
             messageAt = maxOf(System.currentTimeMillis(), last + 1)
+            pictures = maxOf(pictures, Pictures.last(message))
         }
     }
 
@@ -1056,8 +1060,14 @@ class BoardTasks(private val project: Project) : Disposable {
         val answers = (ask["answers"] as? JsonObject)?.entrySet()?.associate { (question, answer) -> question to answer.asString }.orEmpty()
         val list = checkNotNull(known).list
         val forNow = answers.mapValues { forAgent(it.value) }
-        val answered = onEdt { list.tasks.find { it.key == key }?.let(::sessionOf)?.let { manager.answer(it, forNow) } }
-        if (answered == true) return
+        val answered = onEdt {
+            val task = list.tasks.find { it.key == key }
+            (task?.let(::sessionOf)?.let { manager.answer(it, forNow) } == true).also { arrived ->
+                val last = answers.values.maxOfOrNull(Pictures::last) ?: 0
+                if (arrived && task != null && last > 0) remember(task) { pictures = maxOf(pictures, last) }
+            }
+        }
+        if (answered) return
         // It was set aside, so nobody waits for the answer. It goes out like any other message, and the agent may still be about to stop.
         val message = onEdt { list.tasks.find { it.key == key }?.let(::agentOf)?.asked?.let { BoardPrompts.answers(it, answers) } }
             ?: throw BoardProblem("Its question is back in its pane. Answer it there.")
@@ -1136,6 +1146,7 @@ class BoardTasks(private val project: Project) : Disposable {
         addProperty("place", task.place)
         addProperty("state", shown.name.lowercase())
         addProperty("text", task.text)
+        maxOf(Pictures.last(task.text), remembered(task)?.pictures ?: 0).takeIf { it > 0 }?.let { addProperty("pictures", it) }
         val agent = agentOf(task)
         val session = agent?.session
         if (session != null) addProperty("pane", true)

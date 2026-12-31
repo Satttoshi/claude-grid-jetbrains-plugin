@@ -41,6 +41,7 @@ class BoardPageTest {
         val bridge = File("board/src/bridge.ts").readText()
         assertEquals("export const VERSION = ${BoardPage.VERSION};", Regex("export const VERSION = .*").find(bridge)?.value)
         assertEquals("a text names a picture the same way", "export const PICTURE = /${Pictures.PATTERN}/;", Regex("export const PICTURE = .*").find(bridge)?.value)
+        assertEquals("and what stands for it as well", "export const MENTION = /${Pictures.MENTION_PATTERN}/;", Regex("export const MENTION = .*").find(bridge)?.value)
         val colours = Regex("COLOURS = \\[(.*?)]").find(bridge)!!.groupValues[1].split(",").map { it.trim(' ', '\'') }
         val black = java.awt.Color.BLACK
         assertEquals(colours.toSet(), BoardColours(black, black, black, black, black, black, black, black, black, black, black, black).byName().keys)

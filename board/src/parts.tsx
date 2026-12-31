@@ -1,7 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
 import type { Answer, Ask, BoardState, OwnButton, Place, Skill, Task, TaskAsk, TaskState, Tell } from './bridge';
-import { PICTURE } from './bridge';
-import { COMMAND, Field } from './Field';
+import { MENTION, PICTURE } from './bridge';
+import { Field, NAMED } from './Field';
 import { Picture } from './Pictures';
 import { tip } from './Tips';
 
@@ -92,17 +92,20 @@ function addressIn(text: string) {
  */
 export function Rich({ text, links = true }: { text: string; links?: boolean }): React.ReactNode {
   const { skills } = useBoard();
-  const command = (part: string, index: number) => {
+  const named = (part: string, index: number) => {
+    if (MENTION.exec(part)?.[0] === part) return <span key={index} className="mention">{part}</span>;
     const skill = part.startsWith('/') && skills.find(({ name }) => `/${name}` === part);
     return skill ? <span key={index} className="skill" {...tip(part, skill.means)}>{part}</span> : null;
   };
   if (links && PICTURE.test(text)) {
-    return text.split(PICTURE).map((part, index) => (index % 2 ? <Picture key={index} name={part} /> : <Rich key={index} text={part} />));
+    // Each picture is two parts: its number, if it has one, and its name.
+    const parts: (string | undefined)[] = text.split(PICTURE);
+    return parts.map((part, index) => (index % 3 === 0 ? <Rich key={index} text={part ?? ''} /> : index % 3 === 2 && part ? <Picture key={index} name={part} number={parts[index - 1]} /> : null));
   }
   return text.split(MARKDOWN).map((part, index) => {
     if (part.length > 2 && part.startsWith('`')) {
       const code = part.slice(1, -1);
-      return command(code, index) ?? (links && LINK.test(code) ? <Link key={index} url={code}><code>{code}</code></Link> : <code key={index}>{code}</code>);
+      return named(code, index) ?? (links && LINK.test(code) ? <Link key={index} url={code}><code>{code}</code></Link> : <code key={index}>{code}</code>);
     }
     if (part.length > 4 && part.startsWith('**')) return <strong key={index}><Rich text={part.slice(2, -2)} links={links} /></strong>;
     const [, name, url] = NAMED_LINK.exec(part) ?? [];
@@ -111,7 +114,7 @@ export function Rich({ text, links = true }: { text: string; links?: boolean }):
       const address = addressIn(part);
       return <Fragment key={index}><Link url={address}>{address}</Link>{part.slice(address.length)}</Fragment>;
     }
-    return <Fragment key={index}>{part.split(COMMAND).map((word, at) => command(word, at) ?? word)}</Fragment>;
+    return <Fragment key={index}>{part.split(NAMED).map((word, at) => named(word, at) ?? word)}</Fragment>;
   });
 }
 

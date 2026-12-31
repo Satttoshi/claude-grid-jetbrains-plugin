@@ -1721,6 +1721,40 @@ class BoardTasksTest : GridApiTestCase() {
         assertTrue(pictures.resolve(second).toString() in terminal("Paint").prompts.last())
     }
 
+    fun `test the words name a picture by its number`() {
+        val (first, second, third) = listOf("a", "b", "c").map { paste(png(it)) }
+        assertNull(ask("add", null, ""","place":"Shed","text":"Paint the door in [Image #1]\nNot like [Image #2]\n![Image #1](pictures/$first) ![Image #2](pictures/$second)""""))
+        assertEquals("the page goes on after that", 2, shown("Paint")["pictures"].asInt)
+        assertNull("nothing to count", shown("Water")["pictures"])
+
+        val agent = start("Paint")
+        fun told(number: Int, name: String) = "[Image #$number, a picture from the user, look at it with the Read tool: `${pictures.resolve(name)}`]"
+        assertTrue(promptOf(agent), "Paint the door in [Image #1]\nNot like [Image #2]\n${told(1, first)} ${told(2, second)}" in promptOf(agent))
+
+        manager.questionsAnsweredOnBoard = true
+        val waiting = hookLater(agent, "PreToolUse", ""","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which red?","options":[{"label":"Dark"}]}]}""")
+        settle()
+        does("answer", "Paint", ""","answers":{"Which red?":"As in [Image #3]\n![Image #3](pictures/$third)"}""")
+        waiting.get()
+        assertEquals("an answer is in no text of the board any more", 3, shown("Paint")["pictures"].asInt)
+
+        report(agent)
+        does("reply", "Paint", ""","message":"[Image #4] is too dark\n![Image #4](pictures/$third)"""")
+        assertEquals(4, shown("Paint")["pictures"].asInt)
+        does("start", "Paint")
+        assertTrue(terminal("Paint").prompts.last(), "[Image #4] is too dark\n${told(4, third)}" in terminal("Paint").prompts.last())
+    }
+
+    fun `test what stands for a picture is no title`() {
+        val picture = paste(png("a"))
+        val last = "![Image #1](pictures/$picture)"
+        assertTrue("title" in ask("add", null, ""","place":"Shed","text":"[Image #1]\n$last"""")!!)
+        assertNull("the words below it are the title", ask("add", null, ""","place":"Shed","text":"[Image #1]\n\nPaint this door\nIn red.\n$last""""))
+        assertEquals("[Image #1] Paint this door\nIn red.\n$last", shown("[Image #1] Paint").string("text"))
+        assertNull(ask("add", null, ""","place":"Shed","text":"Oil the lock\n[Image #1]\n$last""""))
+        assertEquals("Oil the lock\n[Image #1]\n$last", shown("Oil").string("text"))
+    }
+
     fun `test a task needs words, and a picture that is missing is not kept secret`() {
         val picture = paste(png("a"))
         assertTrue("title" in ask("add", null, ""","place":"Shed","text":"![](pictures/$picture)"""")!!)

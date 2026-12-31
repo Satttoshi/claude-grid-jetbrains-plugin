@@ -141,6 +141,8 @@ class BoardTaskState : BaseState() {
     var accepted by enum<OnAccept>()
     /** The fingerprint of the text that Claude has compared with the other tasks since it was approved. */
     var compared by string()
+    /** The highest number of a picture in what the user has written to its agents, so that the next one gets another. */
+    var pictures by property(0)
 }
 
 /**

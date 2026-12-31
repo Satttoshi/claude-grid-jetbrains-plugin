@@ -2,8 +2,8 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import type { Skill } from './bridge';
 import { useBoard } from './parts';
 
-/** Where a text names a skill or a command: at its start or after a space, so that a path is none. */
-export const COMMAND = /((?<!\S)\/[\w:./-]*\w)/;
+/** Where a text names a skill or a command: at its start or after a space, so that a path is none. Or a picture, as `MENTION`. */
+export const NAMED = /((?<!\S)\/[\w:./-]*\w|\[Image #\d{1,3}\])/;
 const TYPED = /(?<!\S)\/[\w:./-]*$/;
 
 /**
@@ -26,9 +26,9 @@ function search(skills: Skill[], word: string) {
 
 /**
  * Grows with its text. Enter sends, Shift+Enter starts a new line. `/` suggests the skills a session has, and those that exist
- * are marked.
+ * are marked, as is what stands for one of the [pictures].
  */
-export function Field({ send, onKeyDown, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string; send: (more: boolean) => void }) {
+export function Field({ send, onKeyDown, pictures, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string; send: (more: boolean) => void; pictures?: string[] }) {
   const { skills, tell } = useBoard();
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
@@ -39,10 +39,10 @@ export function Field({ send, onKeyDown, ...props }: TextareaHTMLAttributes<HTML
   const [at, setAt] = useState(0);
   const found = useMemo(() => (word === null ? [] : search(skills, word)), [skills, word]);
   const parts = useMemo(() => {
-    const known = new Set(skills.map(({ name }) => `/${name}`));
-    const all = props.value.split(COMMAND);
+    const known = new Set([...skills.map(({ name }) => `/${name}`), ...(pictures ?? [])]);
+    const all = props.value.split(NAMED);
     return all.some((part) => known.has(part)) ? all.map((part, index) => (known.has(part) ? <mark key={index}>{part}</mark> : part)) : null;
-  }, [skills, props.value]);
+  }, [skills, pictures, props.value]);
 
   const wordAtCursor = () => {
     const { value, selectionStart, selectionEnd } = field.current!;
@@ -71,6 +71,8 @@ export function Field({ send, onKeyDown, ...props }: TextareaHTMLAttributes<HTML
     if (open !== list.current?.matches(':popover-open')) list.current?.togglePopover(open);
   }, [open]);
   useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }); }, [at, found]);
+  // Whoever opens a text goes on at its end, and what is pasted belongs there.
+  useEffect(() => { if (props.autoFocus) field.current?.setSelectionRange(field.current.value.length, field.current.value.length); }, []);
   // The marks lie behind the text, in lines of the same length.
   useLayoutEffect(() => {
     if (!behind.current || !field.current) return;
