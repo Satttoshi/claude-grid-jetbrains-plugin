@@ -74,6 +74,8 @@ intellijPlatform {
     pluginConfiguration {
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
+        // The same text as on the Marketplace page, see docs/marketplace/README.md.
+        description = providers.fileContents(layout.projectDirectory.file("docs/marketplace/description.html")).asText
         ideaVersion {
             sinceBuild = providers.gradleProperty("pluginSinceBuild")
             untilBuild = provider { null }
