@@ -62,8 +62,8 @@ The board needs no other switch. "Let Agents Control the Grid" is only about Cla
 
 A task goes through these steps, each with its next step as a button:
 
-1. **Ideas**: what you have written down. Nothing happens to it.
-2. **Approved**: "Start" gives it to an agent in a new pane, with its text, the note of its category and how to work and report. Tasks you have sent back wait here as well, at the top. The others are [in the order in which they are to start](#the-order-of-the-tasks).
+1. **Ideas**: what you have written down. Nothing happens to it before you approve it. A dashed amber circle and an amber "Approve" show that this is still to be done, and while auto mode is on, the heading says that it does not start these.
+2. **Approved**: a solid circle, blue with its place in the order. "Start" gives it to an agent in a new pane, with its text, the note of its category and how to work and report. Tasks you have sent back wait here as well, at the top. The others are [in the order in which they are to start](#the-order-of-the-tasks).
 3. **Working**: a click on the task brings its pane to the front. "Stop" ends the agent; its files stay as they are.
 4. **Waits for you**: the agent is done, has a question or is stuck. Questions are answered on the board, with a choice or in your own words, or in the pane if you prefer. What Claude wants to be allowed to do is decided in its pane. Accept the result, or send it back with what is missing. That starts nothing yet.
 5. **Sent back**: the task is among the approved ones again, with your message, and so is a stuck one you have answered. "Start" sends the message, and the same session goes on. "Take back" puts your text into its field again.
@@ -167,7 +167,7 @@ An approval only counts on the computer where you gave it. A task that is approv
 }
 ```
 
-`instructions` is a Markdown file that every agent gets with its task (`.claude-grid/instructions.md` if nothing else is said), and `report` the one about [its report](#slides-see-and-hear-what-you-accept) (`.claude-grid/report.md`). All three files have to be in the project. The colours are `panel`, `ground`, `line`, `text`, `quiet`, `accent`, `on-accent`, `link`, `good`, `bad` and `hover`; the others come from the theme, and text that could not be read is corrected.
+`instructions` is a Markdown file that every agent gets with its task (`.claude-grid/instructions.md` if nothing else is said), and `report` the one about [its report](#slides-see-and-hear-what-you-accept) (`.claude-grid/report.md`). All three files have to be in the project. The colours are `panel`, `ground`, `line`, `text`, `quiet`, `accent`, `on-accent`, `link`, `good`, `bad`, `idea` (what is not approved yet) and `hover`; the others come from the theme, and text that could not be read is corrected.
 
 The board needs the IDE's built-in browser (JCEF). Without it the grid works as before, and the board says why it is not there.
 

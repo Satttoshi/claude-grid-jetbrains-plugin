@@ -43,6 +43,6 @@ class BoardPageTest {
         assertEquals("a text names a picture the same way", "export const PICTURE = /${Pictures.PATTERN}/;", Regex("export const PICTURE = .*").find(bridge)?.value)
         val colours = Regex("COLOURS = \\[(.*?)]").find(bridge)!!.groupValues[1].split(",").map { it.trim(' ', '\'') }
         val black = java.awt.Color.BLACK
-        assertEquals(colours.toSet(), BoardColours(black, black, black, black, black, black, black, black, black, black, black).byName().keys)
+        assertEquals(colours.toSet(), BoardColours(black, black, black, black, black, black, black, black, black, black, black, black).byName().keys)
     }
 }

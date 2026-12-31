@@ -23,14 +23,15 @@ class BoardColoursTest {
     ).mapValues { (_, words) ->
         val (panel, ground, line, text, quiet) = words.split(" ").map(::colour)
         val (accent, onAccent, link, good, bad) = words.split(" ").drop(5).map(::colour)
-        BoardColours(panel, ground, line, text, quiet, accent, onAccent, link, good, bad, colour(words.substringAfterLast(" ")))
+        val idea = if (ColorUtil.isDark(panel)) "e5b04b" else "8f5f00"
+        BoardColours(panel, ground, line, text, quiet, accent, onAccent, link, good, bad, colour(idea), colour(words.substringAfterLast(" ")))
     }
 
     private fun colour(hex: String) = if (hex.length == 8) Color(hex.toLong(16).toInt(), true) else Color(hex.toInt(16))
 
     @Test
     fun `text can be read on everything it stands on`() = themes.forEach { (name, c) ->
-        for ((what, colour) in c.byName().filterKeys { it in setOf("text", "quiet", "link", "good", "bad") }) {
+        for ((what, colour) in c.byName().filterKeys { it in setOf("text", "quiet", "link", "good", "bad", "idea") }) {
             for ((where, behind) in c.byName().filterKeys { it in setOf("panel", "ground", "hover") }) {
                 assertTrue("$name: $what on $where is ${contrast(colour, behind)}", contrast(colour, behind) >= READABLE)
             }
