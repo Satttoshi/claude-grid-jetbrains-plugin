@@ -8,7 +8,7 @@ import { Tiles } from './Slides';
 import { tip } from './Tips';
 
 const NAMES: Record<Shown, string> = {
-  idea: 'Idea', ready: 'Approved', working: 'Working', ask: 'Has a question', check: 'Finished', stuck: 'Stuck', sent: 'Sent back', leaving: 'Accepted',
+  idea: 'Idea, not approved yet', ready: 'Approved', working: 'Working', ask: 'Has a question', check: 'Finished', stuck: 'Stuck', sent: 'Sent back', leaving: 'Accepted',
 };
 const MEANS: Record<Shown, string> = {
   idea: 'No agent touches it before you approve it.',

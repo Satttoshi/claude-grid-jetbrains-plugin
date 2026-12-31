@@ -319,6 +319,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
               <h2 key={name} data-glide={name}>
                 {name} <span>{entries.filter((entry) => entry.state !== 'leaving').length || ''}</span>
                 {name === 'Approved' && <Comparing state={state} again={() => bridge.ask({ do: 'compare' })} />}
+                {name === 'Ideas' && state.auto && <span className="unapproved" {...tip('Not approved yet', 'Auto mode starts only what you have approved.')}>Auto mode does not start these</span>}
               </h2>,
               ...entries.map(({ task, state: shown }) => (
                 <Row key={task.key} task={task} state={shown} open={open === task.key && shown !== 'leaving'} hinted={hinted === task.key} trouble={troubles[task.key]} point={setHovered} />

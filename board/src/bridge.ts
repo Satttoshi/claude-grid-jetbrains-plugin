@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 10;
+export const VERSION = 11;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
@@ -132,7 +132,7 @@ export interface BoardState {
   problem?: string;
 }
 
-export const COLOURS = ['ground', 'panel', 'line', 'text', 'quiet', 'accent', 'on-accent', 'link', 'good', 'bad', 'hover'] as const;
+export const COLOURS = ['ground', 'panel', 'line', 'text', 'quiet', 'accent', 'on-accent', 'link', 'good', 'bad', 'idea', 'hover'] as const;
 
 /** The theme of the IDE. */
 export interface Look {

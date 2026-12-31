@@ -140,6 +140,8 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 .list h2 button.comparing { text-decoration: underline dotted; text-underline-offset: .2em; }
 .list h2 button.comparing:hover { color: var(--text); }
 .comparing i { display: inline-block; width: .75rem; height: .75rem; margin-right: .45rem; vertical-align: -.08rem; border: 1.5px solid color-mix(in srgb, var(--link) 35%, transparent); border-top-color: var(--link); border-radius: 99px; animation: turn 1s linear infinite; }
+/* What auto mode does not start, because the user has not approved it. */
+.list h2 .unapproved { float: right; margin: 0; color: var(--idea); }
 .empty { color: var(--quiet); padding: 1.4rem .7rem; max-width: 30rem; }
 
 .row { border: 1px solid transparent; border-radius: 9px; margin-bottom: 2px; position: relative; }
@@ -191,6 +193,8 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 .do:disabled { opacity: .5; pointer-events: none; }
 .do.main, .do[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .do.main:hover { filter: brightness(1.1); }
+.idea > .head > .do { color: var(--idea); }
+.idea > .head > .do:hover { border-color: var(--idea); }
 .do.bad { color: var(--bad); border-color: var(--bad); white-space: normal; text-align: start; }
 .do.bare { border-color: transparent; padding-inline: .3rem; margin-inline: -.3rem; color: var(--quiet); }
 .do.bare:hover { color: var(--text); text-decoration: underline; }
@@ -212,15 +216,20 @@ textarea[data-counts] { border-color: var(--accent); }
 .symbol { align-self: stretch; display: grid; place-items: center; }
 .glyph { width: 1.4rem; height: 1.4rem; overflow: visible; animation: pop .22s ease-out; }
 .glyph circle, .glyph path { fill: none; stroke: var(--quiet); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.ready .glyph circle, .working .glyph .turn, .sent .glyph :is(circle, path) { stroke: var(--link); }
-.glyph text { fill: var(--link); font-size: 10.5px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+.working .glyph .turn { stroke: var(--link); }
+/* An idea has only an outline with gaps, what is approved is solid: so they differ without their colours as well. */
+.idea .glyph circle { stroke: var(--idea); stroke-linecap: butt; stroke-dasharray: 3.4 2.098; }
+.ready:not([data-held]) .glyph circle, .sent .glyph circle { fill: var(--link); stroke: var(--link); }
+.sent .glyph path { stroke: var(--panel); }
+.glyph text { fill: var(--panel); font-size: 10.5px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
 .glyph text.long { font-size: 8.5px; }
-.ready .glyph .dot { fill: var(--link); stroke: none; }
+.ready:not([data-held]) .glyph .dot { fill: var(--panel); stroke: none; }
 .glyph .turn { animation: turn 1s linear infinite; transform-origin: 9px 9px; }
 :is(.ask, .stuck, [data-held]) .glyph :is(circle, path) { stroke: var(--bad); }
 .check .glyph :is(circle, path) { stroke: var(--good); }
-.glyph .tick, .sent .glyph:has(.tick) :is(circle, path) { stroke: var(--good); }
-.leaving .glyph circle { fill: var(--good); stroke: var(--good); }
+.glyph .tick { stroke: var(--good); }
+.leaving .glyph circle, .sent .glyph:has(.tick) circle { fill: var(--good); stroke: var(--good); }
+.sent .glyph .tick { stroke: var(--panel); }
 .leaving .glyph path { stroke: var(--panel); stroke-dasharray: 14; animation: tick .3s ease-out; }
 @keyframes turn { to { transform: rotate(360deg); } }
 @keyframes tick { from { stroke-dashoffset: 14; } to { stroke-dashoffset: 0; } }

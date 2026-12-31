@@ -21,7 +21,7 @@ import kotlin.math.pow
  */
 class BoardColours(
     panel: Color, ground: Color, line: Color, text: Color, quiet: Color, accent: Color, onAccent: Color, link: Color,
-    good: Color, bad: Color, hover: Color,
+    good: Color, bad: Color, idea: Color, hover: Color,
 ) {
     val panel = opaque(panel, Color.BLACK)
 
@@ -41,17 +41,21 @@ class BoardColours(
     val good = readable(good, *behind)
     val bad = readable(bad, *behind)
 
+    /** Of what the user has not approved yet, so that it is not taken for something that is. */
+    val idea = readable(idea, *behind)
+
     /** With the colours a project has [own] ones for. They have to be readable as well. */
     fun with(own: Map<String, Color>) = if (own.isEmpty()) this else BoardColours(
         own["panel"] ?: panel, own["ground"] ?: ground, own["line"] ?: line, own["text"] ?: text, own["quiet"] ?: quiet,
         own["accent"] ?: accent, own["on-accent"] ?: onAccent, own["link"] ?: link, own["good"] ?: good, own["bad"] ?: bad,
-        own["hover"] ?: hover,
+        own["idea"] ?: idea, own["hover"] ?: hover,
     )
 
     /** By the names the page knows, see `COLOURS` in board/src/bridge.ts. */
     fun byName(): Map<String, Color> = mapOf(
         "ground" to ground, "panel" to panel, "line" to line, "text" to text, "quiet" to quiet, "accent" to accent,
-        "on-accent" to onAccent, "link" to link, "good" to good, "bad" to bad, "hover" to hover,
+        "on-accent" to onAccent, "link" to link, "good" to good, "bad" to bad, "idea" to idea,
+        "hover" to hover,
     )
 
     companion object {
@@ -71,6 +75,7 @@ class BoardColours(
             // The themes have no common green: one of them says purple.
             good = JBColor(0x1F7A38, 0x73BD79),
             bad = NamedColorUtil.getErrorForeground(),
+            idea = JBColor(0x8F5F00, 0xE5B04B),
             hover = JBUI.CurrentTheme.List.Hover.background(true),
         )
 
