@@ -23,6 +23,12 @@ class TaskFiles(val list: Path) {
         write(list, done.asReversed().fold(changed) { left, task -> left.remove(task) })
     }
 
+    /** Takes [task] out of the archive. It has to be in the list by then, so that nothing gets lost in between. */
+    fun removeArchived(task: ListedTask) {
+        val now = readArchive()
+        now.tasks.find { it.key == task.key && it.fingerprint == task.fingerprint }?.let { write(archive, now.remove(it)) }
+    }
+
     /** Reads the archive only if it has changed. */
     fun countArchived(): Int = try {
         val modified = Files.getLastModifiedTime(archive).toMillis() to Files.size(archive)

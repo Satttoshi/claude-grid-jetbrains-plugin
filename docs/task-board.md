@@ -8,6 +8,7 @@ Write down ideas and approve them. Agents work on them in the panes, ask you whe
 - [The way of a task](#the-way-of-a-task)
 - [Auto mode](#auto-mode)
 - [What happens when you accept](#what-happens-when-you-accept)
+- [Bring back what you have accepted](#bring-back-what-you-have-accepted)
 - [The order of the tasks](#the-order-of-the-tasks)
 - [Slides: see and hear what you accept](#slides-see-and-hear-what-you-accept)
 - [Writing on the board](#writing-on-the-board)
@@ -40,7 +41,7 @@ Each step has the next one as a button.
 4. **Waits for you**: the agent is done, has a question or is stuck. Answer questions on the board, with a choice or in your own words, or in the pane if you prefer. What Claude wants to be allowed to do is decided in its pane. Then accept the result, or send it back with what is missing.
 5. **Sent back**: the task is among the approved ones again, at the top, with your message, and its pane waits in the dock. **Start** sends the message, and the same session goes on. **Take back** puts your text into its field again.
 
-An accepted task moves to the archive and its pane is closed, at once or after its agent has [done the rest](#what-happens-when-you-accept).
+An accepted task moves to the archive and its pane is closed, at once or after its agent has [done the rest](#what-happens-when-you-accept). You can [bring it back](#bring-back-what-you-have-accepted) from there.
 
 **How many agents at once?** The − and + at the top of the board set the limit, from 1 to 8. Lowering it stops nobody who is at work. If all agents are busy, **Start** warns you first, and **Start anyway** goes beyond the limit for this one task; auto mode never does. It is the same limit as in the ⋮ menu under **Sessions Agents Can Run at Once**. Sessions you open yourself do not count.
 
@@ -77,6 +78,16 @@ What a task says itself counts more: "commit this directly on main" needs no pul
 
 The choice is kept on your computer only, and the board never takes it from a file in the repository. A task that no agent on this computer has worked on only goes to the archive.
 
+## Bring back what you have accepted
+
+Accepted something by mistake, or it is not done after all? **12 done**, at the bottom right of the board, opens the archive, with what you accepted last on top. A click on a task shows all of its text and what its agent said.
+
+**Bring back** puts the task under **Waits for you** again, as it was before you accepted it. Send it back with what is missing, and the same agent goes on with it. If no session on this computer knows the task any more, a new agent gets it, with what was reported before.
+
+Only the task comes back. What its agent has changed, committed or merged stays as it is. The slides are there again if the task is one of the last ten you have accepted.
+
+The board shows the last 100 tasks. All of them are in the [file of the archive](task-board-files.md).
+
 ## The order of the tasks
 
 You decide what is important, and Claude finds out what depends on what.
@@ -101,7 +112,7 @@ If there is something to see or hear, the agent adds slides to its report: pictu
 
 What a report has to show is different in every project. **How Agents Report…** in the ⋮ menu opens a file where you can [write it down](task-board-files.md#what-agents-get).
 
-Pictures can be PNG, JPEG, WebP, GIF and SVG, sounds WAV, MP3, Ogg, Opus and FLAC, films WebM. The IDE's browser cannot play MP4 and AAC. The plugin shows copies of the files, which it keeps outside of the project, on your computer only, and deletes some time after you have accepted the task or sent it back.
+Pictures can be PNG, JPEG, WebP, GIF and SVG, sounds WAV, MP3, Ogg, Opus and FLAC, films WebM. The IDE's browser cannot play MP4 and AAC. The plugin shows copies of the files, which it keeps outside of the project, on your computer only, and deletes some time after you have sent the task back or accepted ten others after it.
 
 ## Writing on the board
 
@@ -127,6 +138,13 @@ Rest the pointer on a symbol to read what it means.
 | `Enter` | Do its next step: approve, start, answer, accept |
 | `Alt+Up` / `Alt+Down` | Move an approved task |
 | `Escape` | Go back to the pane you came from |
+
+| Key | In the archive |
+| --- | --- |
+| `Up` / `Down` | Choose a task |
+| `Enter` | Show all of it, or less again |
+| `Tab` | To its **Bring back** |
+| `Escape` | Close it |
 
 | Key | On the slides |
 | --- | --- |

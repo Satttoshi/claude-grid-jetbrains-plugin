@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 14;
+export const VERSION = 15;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
@@ -107,6 +107,20 @@ export interface Task {
   pane?: boolean;
 }
 
+/** A task the user has accepted. */
+export interface Archived {
+  /** The task has the same one when it is brought back. */
+  key: string;
+  seen: string;
+  number: number | null;
+  place: string;
+  text: string;
+  /** When it was accepted, as in 2026-12-31. */
+  day?: string;
+  said?: string;
+  pullRequest?: { name: string; url: string };
+}
+
 /** A category. */
 export interface Place {
   name: string;
@@ -134,6 +148,7 @@ export interface BoardState {
   comparing?: boolean;
   /** Why it could not. */
   notCompared?: string;
+  /** How many tasks are in the archive. */
   done: number;
   /** Why the list or the settings of the project cannot be used. */
   problem?: string;
@@ -211,6 +226,10 @@ export type Ask =
   | { do: 'onAccept'; how: OnAccept; prompt?: string }
   /** Keeps a PNG or JPEG file, given as Base64. The answer has its name. */
   | { do: 'picture'; data: string }
+  /** The answer has the tasks that were accepted last, the newest first. */
+  | { do: 'archive' }
+  /** Takes a task out of the archive: it waits for the user again, as before it was accepted. */
+  | { do: 'bringBack'; key: string; seen: string }
   /** Looks again which tasks depend on each other, after that has failed. */
   | { do: 'compare' }
   /** Removing a category removes its tasks as well. */
@@ -243,7 +262,7 @@ export type Tell =
   /** All of them, after the user has changed one. */
   | { do: 'buttons'; buttons: OwnButton[] };
 
-export type Answer = { ok: true; picture?: string } | { ok: false; error: string };
+export type Answer = { ok: true; picture?: string; archive?: Archived[] } | { ok: false; error: string };
 
 export type FromPlugin =
   | { is: 'look'; look: Look }

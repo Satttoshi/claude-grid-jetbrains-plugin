@@ -129,7 +129,10 @@ class BoardPanel(
         redraw.restart()
         fun word(name: String) = message[name]?.takeIf { it.isJsonPrimitive }?.asString
         // What has a number wants an answer.
-        if (word("do") == "picture") return tasks.addPicture(word("data").orEmpty()) { name, refusal -> if (!gone) answer(message["id"], refusal, name) }
+        if (word("do") == "picture") return tasks.addPicture(word("data").orEmpty()) { name, refusal ->
+            if (!gone) answer(message["id"], refusal) { name?.let { addProperty("picture", it) } }
+        }
+        if (word("do") == "archive") return tasks.archive { all, refusal -> if (!gone) answer(message["id"], refusal) { all?.let { add("archive", it) } } }
         message["id"]?.let { id -> return tasks.ask(message) { refusal -> if (!gone) answer(id, refusal) } }
         when (word("do")) {
             "ready" -> {
@@ -178,12 +181,12 @@ class BoardPanel(
         redraw.restart()
     }
 
-    private fun answer(id: JsonElement, refusal: String?, picture: String? = null) = tell("answer") {
+    private fun answer(id: JsonElement, refusal: String?, more: JsonObject.() -> Unit = {}) = tell("answer") {
         add("id", id)
         add("answer", JsonObject().apply {
             addProperty("ok", refusal == null)
             refusal?.let { addProperty("error", it) }
-            picture?.let { addProperty("picture", it) }
+            more()
         })
     }
 

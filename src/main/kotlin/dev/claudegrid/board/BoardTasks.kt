@@ -123,7 +123,8 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private fun sessionsChanged() {
         publish()
-        if (memory.boardTasks.isNotEmpty()) refresh()
+        // What is only kept for the archive has nothing to do with the sessions.
+        if (memory.boardTasks.any { it.archivedAt == 0L }) refresh()
     }
 
     private fun inTurn(action: () -> Unit) {
@@ -188,10 +189,11 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private fun remembered(task: ListedTask): BoardTaskState? = task.number?.toString()?.let { key -> memory.boardTasks.find { it.key == key } }
 
-    /** [task] needs a number. */
+    /** [task] needs a number. It is on the board, unless [change] says otherwise. */
     private fun remember(task: ListedTask, change: BoardTaskState.() -> Unit) {
         val key = checkNotNull(task.number).toString()
         val now = memory.boardTasks.find { it.key == key }?.copy() ?: BoardTaskState().also { it.key = key }
+        now.archivedAt = 0
         now.change()
         memory.boardTasks = (memory.boardTasks.filter { it.key != key } + now).takeLast(MAX_REMEMBERED).toMutableList()
         ClaudeGridState.saveSoon(project)
@@ -202,6 +204,10 @@ class BoardTasks(private val project: Project) : Disposable {
 
     private fun forget(task: ListedTask) {
         memory.boardTasks = memory.boardTasks.filterTo(mutableListOf()) { it.key != task.number?.toString() }
+        leaveBoard(task)
+    }
+
+    private fun leaveBoard(task: ListedTask) {
         task.number?.let { queue.forget(it.toString()) }
         board.forgetDrafts(task.key)
     }
@@ -762,6 +768,7 @@ class BoardTasks(private val project: Project) : Disposable {
             }
             "start" -> start(ask)
             "accept" -> accept(ask)
+            "bringBack" -> bringBack(word("key"), word("seen"))
             "back" -> putBack(ask)
             "move" -> onEdt {
                 val list = checkNotNull(known).list
@@ -985,12 +992,80 @@ class BoardTasks(private val project: Project) : Disposable {
         if (onEdt { manager.freeWorkers > 0 && (!board.auto || nextToSend(checkNotNull(known).list)?.key == task.key) }) deliver(task) else onEdt { putAway(task) }
     }
 
-    /** Lets go of a [task] that is in the archive by now. */
+    /** Lets go of a [task] that is in the archive by now. Who has worked on it stays known, in case the user brings it back. */
     private fun fileAway(task: ListedTask, close: Boolean = true) {
         if (close) letGo(task, evenIfBusy = false)
-        remembered(task)?.session?.let(manager::dropSlides)
-        forget(task)
+        leaveBoard(task)
+        if (task.number == null) return
+        val report = agentOf(task)?.report
+        val last = memory.boardTasks.maxOfOrNull { it.archivedAt } ?: 0
+        remember(task) {
+            // An approval nobody has begun with is used up as well.
+            if (session == null) approved = null
+            message = null
+            sending = false
+            accepted = null
+            // The list has it already.
+            report?.let { noted = maxOf(noted, it.at) }
+            archivedAt = maxOf(System.currentTimeMillis(), last + 1)
+        }
+        val archived = memory.boardTasks.filter { it.archivedAt > 0 }.sortedByDescending { it.archivedAt }
+        // Slides can be large, so only those the user may still miss are kept.
+        archived.getOrNull(KEPT_SLIDES)?.session?.let(manager::dropSlides)
+        archived.getOrNull(SHOWN_ARCHIVED)?.let { oldest -> memory.boardTasks = memory.boardTasks.filterTo(mutableListOf()) { it !== oldest } }
     }
+
+    // --- The archive. On the thread of the board. ---
+
+    /** Tells [done] what is in the archive (`Archived` in bridge.ts), what was accepted last first, or why it cannot be read. */
+    fun archive(done: (tasks: JsonArray?, refusal: String?) -> Unit) = inTurn {
+        var tasks: JsonArray? = null
+        val refusal = whyNot("read the archive") {
+            val files = TaskFiles((known ?: read()).settings.tasks)
+            awaitSaved(files)
+            val all = files.readArchive().tasks
+            tasks = onEdt {
+                // The file knows the day and the order within a category, and what was accepted on this computer has a time as well.
+                val newest = all.withIndex().sortedWith(
+                    compareByDescending<IndexedValue<ListedTask>> { it.value.acceptedOn.orEmpty() }
+                        .thenByDescending { remembered(it.value)?.archivedAt ?: 0 }.thenByDescending { it.index },
+                )
+                JsonArray().apply { newest.take(SHOWN_ARCHIVED).forEach { add(archived(it.value)) } }
+            }
+        }
+        onEdt { done(tasks, refusal) }
+    }
+
+    private fun archived(task: ListedTask) = JsonObject().apply {
+        addProperty("key", task.key)
+        addProperty("seen", task.fingerprint)
+        addProperty("number", task.number)
+        addProperty("place", task.place)
+        addProperty("text", task.text)
+        task.acceptedOn?.let { addProperty("day", it) }
+        said(task.notAccepted(), Shown.CHECK, agentOf(task))?.let { addProperty("said", it) }
+        addPullRequest(task)
+    }
+
+    /**
+     * Undoes that a task was accepted: it waits for the user again, with its report and with the agent that knows it, if that was
+     * on this computer. What was done after accepting it, such as a merge, stays.
+     */
+    private fun bringBack(key: String, seen: String) {
+        val files = TaskFiles(checkNotNull(known).settings.tasks)
+        lateinit var task: ListedTask
+        change { list ->
+            task = files.readArchive().tasks.find { it.key == key && it.fingerprint == seen } ?: throw BoardProblem("This task is no longer in the archive.")
+            if (task.number != null && list.tasks.any { it.number == task.number }) throw BoardProblem("Task ${task.number} is on the board already.")
+            list.bringBack(task)
+        }
+        files.removeArchived(task)
+        LocalFileSystem.getInstance().refreshNioFiles(listOf(files.archive), true, false, null)
+        if (task.number != null) onEdt { if (remembered(task) != null) remember(task) {} }
+        read()
+    }
+
+    // --- Going on with a task. On the thread of the board. ---
 
     /** Keeps a [message] until the agent of [task] has it. With [accepted] the task goes to the archive once that is done. */
     private fun keep(task: ListedTask, message: String, accepted: OnAccept?) {
@@ -1166,12 +1241,7 @@ class BoardTasks(private val project: Project) : Disposable {
         addProperty("state", shown.name.lowercase())
         addProperty("text", task.text)
         maxOf(Pictures.last(task.text), remembered(task)?.pictures ?: 0).takeIf { it > 0 }?.let { addProperty("pictures", it) }
-        PullRequests.of(task.notes)?.let { address ->
-            add("pullRequest", JsonObject().apply {
-                addProperty("name", PullRequests.name(address))
-                addProperty("url", address)
-            })
-        }
+        addPullRequest(task)
         val agent = agentOf(task)
         val session = agent?.session
         if (session != null) addProperty("pane", true)
@@ -1212,6 +1282,14 @@ class BoardTasks(private val project: Project) : Disposable {
             }
             Shown.SENT -> addProperty("said", said(task, reached(task), agent))
         }
+    }
+
+    private fun JsonObject.addPullRequest(task: ListedTask) {
+        val address = PullRequests.of(task.notes) ?: return
+        add("pullRequest", JsonObject().apply {
+            addProperty("name", PullRequests.name(address))
+            addProperty("url", address)
+        })
     }
 
     private fun picture(tie: BoardQueue.Tie) = JsonObject().apply {
@@ -1265,6 +1343,12 @@ class BoardTasks(private val project: Project) : Disposable {
         private const val LOST_COMMAND = "Claude has not confirmed this command. It never does for some that it carries out itself, such as /compact, so look in its pane. " +
             "Then take it back or start it again."
         private const val MAX_REMEMBERED = 1000
+
+        /** How many tasks the page shows of the archive. The others are in its file. */
+        private const val SHOWN_ARCHIVED = 100
+
+        /** Of how many tasks in the archive the slides are kept. */
+        internal const val KEPT_SLIDES = 10
 
         /** In milliseconds. */
         private const val COMPARE_DELAY = 2000

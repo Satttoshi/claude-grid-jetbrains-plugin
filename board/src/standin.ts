@@ -1,5 +1,5 @@
 // Stands in for the plugin: invented tasks, and agents that only pretend. For looking at the page in a normal browser.
-import type { Answer, Ask, BoardState, Bridge, FromPlugin, Look, OnAccept, Question, Skill, Slide, Task } from './bridge';
+import type { Answer, Archived, Ask, BoardState, Bridge, FromPlugin, Look, OnAccept, Question, Skill, Slide, Task } from './bridge';
 
 const DARK: Look = {
   dark: true, still: false, size: 13, font: 'Inter', mono: 'JetBrains Mono',
@@ -127,6 +127,17 @@ const ties = (): Tie[] => [
   { task: 't45', other: 't35', kind: 'apart', why: 'both change the drawing of the week' },
 ];
 
+const day = (ago: number) => new Date(minutes(ago * 24 * 60)).toLocaleDateString('sv');
+/** What was accepted before, the newest first. */
+const accepted = (): Archived[] => ([
+  { key: 't30', number: 30, place: 'App', day: day(0), text: 'Show how much it has rained since midnight', pullRequest: pull(11), said: 'The start page has a small bar for it, below the temperature.\n\nTo see it: open the app on a rainy day, or run `npm run demo`.' },
+  { key: 't28', number: 28, place: 'Website', day: day(1), text: 'When somebody opens the map on a phone, the legend covers half of it, so it should be folded in at first and open with one touch\nOn a large screen it stays as it is.', said: 'The legend is one line on phones now, and a touch opens it.' },
+  { key: 't27', number: 27, place: 'Sensors', day: day(1), text: 'Save the battery at night', said: 'The sensors measure every ten minutes between 22:00 and 6:00.' },
+  { key: 't25', number: 25, place: 'Docs', day: day(9), text: 'List what to buy for a sensor of your own' },
+  ...['Name the winds', 'Draw clouds as clouds', 'Load the map faster', 'Show the pressure', 'Sort the sensors by distance', 'Use the colours of the season', 'Tell when the last value was measured', 'Start with the nearest sensor']
+    .map((text, at) => ({ key: `t${24 - at}`, number: 24 - at, place: 'App', day: day(12 + 3 * at), text, said: 'It is built and tried out.' })),
+] satisfies Omit<Archived, 'seen'>[]).map((task) => ({ ...task, seen: '' }));
+
 const scripts: Record<string, Script> = {
   t35: { steps: 3, said: 'The week is one line now, and today is drawn thicker.\n\nTo see it: open the app and swipe to “Week”.' },
 };
@@ -146,6 +157,8 @@ export function standIn(): Bridge {
   const ears = new Set<(message: FromPlugin) => void>();
   const steps = new Map<string, number>();
   const answered = new Set<string>(['t35']);
+  /** The accepted ones, with the task they were. */
+  let archived: (Archived & { was?: Task })[] = wanted.has('empty') ? [] : accepted();
   /** What a task was before it was sent back. */
   const before = new Map<string, 'check' | 'stuck'>();
   let next = 60;
@@ -198,6 +211,8 @@ export function standIn(): Bridge {
 
   const archive = (task: Task) => {
     state.tasks = state.tasks.filter((one) => one !== task);
+    const { key, seen, number, place, text, said, pullRequest } = task;
+    archived = [{ key, seen, number, place, text, day: day(0), ...(said && { said }), ...(pullRequest && { pullRequest }), was: task }, ...archived];
     state.done++;
     return null;
   };
@@ -207,7 +222,16 @@ export function standIn(): Bridge {
     setTimeout(() => { delete state.comparing; publish(); }, 3000);
   };
 
-  const change = (ask: Exclude<Ask, { do: 'picture' }>): string | null => {
+  const change = (ask: Exclude<Ask, { do: 'picture' | 'archive' }>): string | null => {
+    if (ask.do === 'bringBack') {
+      const found = archived.find(({ key }) => key === ask.key);
+      if (!found) return 'This task is no longer in the archive.';
+      const { was, day: _, ...rest } = found;
+      state.tasks.push({ ...rest, ...was, state: 'check', accepted: undefined, elsewhere: !was } as Task);
+      archived = archived.filter((one) => one !== found);
+      state.done--;
+      return null;
+    }
     if (ask.do === 'auto') { state.auto = ask.on; delete state.autoOff; return null; }
     if (ask.do === 'limit') { state.agents.limit = ask.to; return null; }
     if (ask.do === 'onAccept') { state.onAccept = { how: ask.how, prompt: ask.prompt ?? state.onAccept.prompt }; return null; }
@@ -343,6 +367,7 @@ export function standIn(): Bridge {
         pasted.set(picture, data);
         return resolve({ ok: true, picture });
       }
+      if (ask.do === 'archive') return resolve({ ok: true, archive: structuredClone(archived) });
       const error = change(ask);
       if (!error) publish();
       resolve(error ? { ok: false, error } : { ok: true });
