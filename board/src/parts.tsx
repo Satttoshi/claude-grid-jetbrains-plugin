@@ -15,6 +15,9 @@ export interface BoardTools {
   /** How many tasks a category has. */
   counts: Record<string, number>;
   auto: boolean;
+  agents: BoardState['agents'];
+  /** The user wants to start this task although all agents are busy. They are asked once more. */
+  overLimit: string | null;
   onAccept: BoardState['onAccept'];
   skills: Skill[];
   buttons: OwnButton[];

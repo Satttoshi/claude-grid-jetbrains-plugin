@@ -217,18 +217,41 @@ class BoardTasksTest : GridApiTestCase() {
         manager.maxParallel = 1
         val first = start("Water")
         assertNull(ask("add", more = ""","text":"Paint","place":"Shed","approve":true"""))
-        assertEquals("The agent is busy. Start it when it is done.", ask("start", shown("Paint")))
+        assertEquals(BUSY, ask("start", shown("Paint")))
         assertEquals("ready", state("Paint"))
         assertSize(1, manager.sessions)
         report(first)
         val second = start("Paint")
         sendBack("Water", "More")
-        assertEquals("its agent is free, but no other may work beside", "The agent is busy. Start it when it is done.", ask("start", shown("Water")))
+        assertEquals("its agent is free, but no other may work beside", BUSY, ask("start", shown("Water")))
         assertEquals("sent" to 1, state("Water") to manager.activeWorkers.size)
         manager.maxParallel = 2
         does("start", "Water")
         assertEquals("the user allows more", "working" to 2, state("Water") to manager.activeWorkers.size)
         assertTrue(second in manager.activeWorkers)
+    }
+
+    fun `test the user can go beyond the limit, but auto mode does not`() {
+        val anyway = ""","anyway":true"""
+        manager.maxParallel = 1
+        report(start("Water"))
+        listOf("Paint", "Sweep", "Mow").forEach(::add)
+        val first = start("Paint")
+        assertEquals(BUSY, ask("start", shown("Sweep"), ""","anyway":false"""))
+        does("start", "Sweep", anyway)
+        assertEquals("a new agent", listOf("working", "working"), listOf("Paint", "Sweep").map(::state))
+        sendBack("Water", "More")
+        assertEquals(BUSY, ask("start", shown("Water")))
+        does("start", "Water", anyway)
+        assertEquals("the one that knows the task", "working" to 3, state("Water") to manager.activeWorkers.size)
+        assertEquals("the limit stays as it is", 1 to 3, tasks.picture()!!.getAsJsonObject("agents").let { it["limit"].asInt to it["active"].asInt })
+
+        auto(true)
+        assertEquals("ready", state("Mow"))
+        report(first)
+        assertEquals("two are still at work", "ready" to 2, state("Mow") to manager.activeWorkers.size)
+        manager.sessions.filter { it.status.active }.forEach { hook(it, "SessionStart"); hook(it, "UserPromptSubmit"); report(it) }
+        assertEquals("now there is room", "working" to 1, state("Mow") to manager.activeWorkers.size)
     }
 
     fun `test the limit can be set on the board`() {
@@ -2021,5 +2044,10 @@ class BoardTasksTest : GridApiTestCase() {
         assertEquals(shown("Water").string("key"), tasks.taskOf(agent))
         assertNull(tasks.taskOf(manager.createSession()))
         assertEquals(SessionStatus.WORKING, agent.status)
+    }
+
+    private companion object {
+        /** With a limit of one. */
+        const val BUSY = "The agent is busy by now. Start it again if you want it anyway."
     }
 }

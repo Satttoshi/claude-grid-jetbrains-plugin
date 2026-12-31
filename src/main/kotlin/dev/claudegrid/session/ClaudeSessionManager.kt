@@ -132,7 +132,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     /** The sessions that count for [maxParallel]. */
     val activeWorkers: List<ClaudeSession> get() = _sessions.filter { it.isWorker && it.status.active }
 
-    /** How many more may start. More can be active than allowed right after the user lowered the limit. */
+    /** How many more may start. More can be active than allowed: the user can lower the limit, or start a task of the board anyway. */
     val freeWorkers: Int get() = (maxParallel - activeWorkers.size).coerceAtLeast(0)
 
     var maximizedId: String? = null
@@ -230,7 +230,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
     /**
      * Starts a session for a task: it works on [WorkerSpec.prompt] right away and is expected to report back (see
-     * [report]). The user keeps the focus they have. The caller has to respect [freeWorkers].
+     * [report]). The user keeps the focus they have. The caller has to respect [freeWorkers], unless the user wants to go beyond it.
      */
     fun createWorker(spec: WorkerSpec): ClaudeSession {
         restoreIfNeeded()

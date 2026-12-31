@@ -42,7 +42,7 @@ Each step has the next one as a button.
 
 An accepted task moves to the archive and its pane is closed, at once or after its agent has [done the rest](#what-happens-when-you-accept).
 
-**How many agents at once?** The − and + at the top of the board set the limit, from 1 to 8. Lowering it stops nobody who is at work. It is the same limit as in the ⋮ menu under **Sessions Agents Can Run at Once**. Sessions you open yourself do not count.
+**How many agents at once?** The − and + at the top of the board set the limit, from 1 to 8. Lowering it stops nobody who is at work. If all agents are busy, **Start** warns you first, and **Start anyway** goes beyond the limit for this one task; auto mode never does. It is the same limit as in the ⋮ menu under **Sessions Agents Can Run at Once**. Sessions you open yourself do not count.
 
 **All agents share one folder**, unless each task gets [a pull request of its own](#what-happens-when-you-accept). An agent that stops names the files it has changed but not committed, and the next ones are told to leave them alone. Set the limit to 1 if agents should work one after the other.
 
