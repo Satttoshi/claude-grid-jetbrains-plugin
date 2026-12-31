@@ -119,7 +119,7 @@ export function Rich({ text, links = true }: { text: string; links?: boolean }):
 }
 
 /** Opens in the user's browser. It says where it goes, since the text may say something else. The page itself stays. */
-function Link({ url, children }: { url: string; children: React.ReactNode }) {
+export function Link({ url, children }: { url: string; children: React.ReactNode }) {
   const { tell } = useBoard();
   const open = () => tell({ do: 'browse', url });
   return (
@@ -127,6 +127,18 @@ function Link({ url, children }: { url: string; children: React.ReactNode }) {
       role="link" tabIndex={0} className="link" onClick={open} {...tip('Opens in your browser', url)}
       onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); open(); } }}
     >{children}</a>
+  );
+}
+
+/** Leads to the pull request of a task from its row, open or not. */
+export function PullRequest({ task: { pullRequest, text } }: { task: Task }) {
+  const { tell } = useBoard();
+  if (!pullRequest) return null;
+  const { name, url } = pullRequest;
+  return (
+    <button type="button" className="pull" aria-label={`${name}: ${titleOf(text)}`} onClick={() => tell({ do: 'browse', url })} {...tip(name, `Opens in your browser: ${url}`)}>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="3.5" r="1.9" /><circle cx="4" cy="12.5" r="1.9" /><circle cx="12" cy="12.5" r="1.9" /><path d="M4 5.4v5.2M12 10.6V6a2.5 2.5 0 0 0-2.5-2.5H8M9.8 1.5l-2 2 2 2" /></svg>
+    </button>
   );
 }
 

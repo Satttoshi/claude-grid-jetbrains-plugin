@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { Exhibit, Slide, Task } from './bridge';
-import { Button, Rich, titleOf, useBoard } from './parts';
+import { Button, Link, Rich, titleOf, useBoard } from './parts';
 import { tip } from './Tips';
 
 const PLAY = <path d="M5 3.2v9.6L13 8z" />;
@@ -97,6 +97,7 @@ export function Slides({ task, at: wanted, go, seen, close, accept, means, child
     >
       <header>
         <p className="quiet"><Rich text={titleOf(task.text)} links={false} /></p>
+        {task.pullRequest && <Link url={task.pullRequest.url}>{task.pullRequest.name}</Link>}
         <button type="button" className="plain" aria-label="Close the slides" onClick={close} {...tip('Close', 'Back to the board. Esc does the same.')}><Icon>{ICONS.close}</Icon></button>
       </header>
       <SlideView key={at} slide={slide} />

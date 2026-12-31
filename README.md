@@ -106,6 +106,8 @@ Type `/` in any text field of the board to choose from the skills and commands C
 
 What a task says itself counts more: "commit this directly on main" needs no pull request. The same is true for the instructions of the project, which is the place for how branches are named and how pull requests are merged. With pull requests, a task that builds on another one waits until you have accepted that, because only then its changes are there.
 
+A task whose agent has opened a pull request links to it, whether this choice, the project's instructions or the task asked for one: click the symbol in its row, open or not, or the link in the open task and at the top of its slides. It opens in your browser. The link is there from the first report on, also while the task is sent back or worked on again, and the task list and the archive have the address as well.
+
 The choice belongs to the project but is kept on your computer only, and the board never takes it from a file in the repository. A task no agent on this computer has worked on only goes to the archive.
 
 ### The order of the tasks
@@ -188,7 +190,7 @@ Every session in the grid then gets the `claude-grid` MCP server, so Claude can 
 | `reopen_session` | Resume a closed session's conversation and give it a new prompt (`id`, `prompt`, optional `parallel`) |
 | `close_session` | Close a session |
 
-A session started this way reports `done`, `blocked` or `failed` with a summary. If it is done, its pane moves to the dock for you to review; otherwise it stays open. The rules:
+A session started this way reports `done`, `blocked` or `failed` with a summary, and with the address of its pull request if there is one (`pullRequest`). If it is done, its pane moves to the dock for you to review; otherwise it stays open. The rules:
 
 - One task at a time by default: a second session is refused while one is still working or waiting for input, because they share the working copy.
 - With `parallel: true` a session starts next to active ones, up to the limit in the ⋮ menu under "Sessions Agents Can Run at Once" (1 to 8, 3 by default, 1 rules out parallel work), which the task board shows at its top as well. It can be set while "Let Agents Control the Grid" or the task board is on, and sessions you open yourself do not count. Only you can change the limit, which takes effect at once; follow-up prompts count towards it too. Parallel sessions still edit the same files, so use it for tasks that do not overlap.

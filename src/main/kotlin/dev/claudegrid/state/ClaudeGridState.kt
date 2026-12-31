@@ -58,6 +58,8 @@ class SessionState : BaseState() {
     var reportedAt by property(0L)
     /** What it has shown with that, see [dev.claudegrid.session.Slides.toJson]. */
     var reportSlides by string()
+    /** The web address of the pull request with its work. */
+    var reportPullRequest by string()
     /** What it has asked while the user was away, as JSON, see [dev.claudegrid.session.ClaudeSession.setAside]. */
     var setAside by string()
     /** The last message it was given, if Claude has not confirmed it, see [dev.claudegrid.session.ClaudeSession.delivery]. */

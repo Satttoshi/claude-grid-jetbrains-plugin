@@ -3,7 +3,7 @@ import { acceptMeans, doesOnAccept } from './Accept';
 import type { OwnButton, Question, Task, TaskLink } from './bridge';
 import { Field } from './Field';
 import { lastPicture, PictureField } from './Pictures';
-import { Button, Buttons, Glyph, PlaceName, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
+import { Button, Buttons, Glyph, Link, PlaceName, Places, PullRequest, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
 import { Tiles } from './Slides';
 import { tip } from './Tips';
 
@@ -96,6 +96,7 @@ export function Row({ task, state, open, hinted, trouble, point }: {
         <button type="button" className="title" aria-expanded={open} onClick={() => toggle(task.key)}>
           <span className="unseen">{held ? 'Waits for you' : NAMES[state]}: </span><Rich text={title} links={false} />
         </button>
+        <PullRequest task={task} />
         {task.number !== null && (state === 'ready' || named.has(task.number)) && <span className="number">#{task.number}</span>}
         {state === 'working' && task.since !== undefined && <Since time={task.since} />}
         {name && (
@@ -127,7 +128,7 @@ function Body({ task, state }: { task: Task; state: Shown }) {
   if (mode === 'edit' && (state === 'idea' || state === 'ready')) return <Editor task={task} />;
   return (
     <>
-      <p className="quiet">{task.number && state !== 'ready' && `#${task.number} · `}<PlaceName place={places.find(({ name }) => name === task.place)} name={task.place} /></p>
+      <p className="quiet">{task.number && state !== 'ready' && `#${task.number} · `}<PlaceName place={places.find(({ name }) => name === task.place)} name={task.place} />{task.pullRequest && <> · <Link url={task.pullRequest.url}>{task.pullRequest.name}</Link></>}</p>
       {more && <p className={task.said || task.questions ? 'quiet' : ''}><Rich text={more} /></p>}
       {state === 'idea' && (
         <>

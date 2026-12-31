@@ -11,6 +11,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.util.concurrency.AppExecutorUtil
+import dev.claudegrid.board.PullRequests
 import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
@@ -244,6 +245,7 @@ internal class GridApi(private val project: Project) : Disposable {
             """{"type":"object","properties":{
                 "outcome":{"type":"string","enum":["done","blocked","failed"],"description":"done: finished and verified. blocked: you need a decision, access or information. failed: you tried and it does not work."},
                 "summary":{"type":"string","description":"What you changed and how you verified it, or what is missing. The reader has not seen your work."},
+                "pullRequest":{"type":"string","description":"The web address of the pull request with your work, if there is one. The task on the task board links to it."},
                 "slides":{"type":"array","maxItems":${SlideFiles.MAX_SLIDES},"description":"Only for a task of the task board: a presentation of the result, one thing per slide, that the user goes through before accepting it.","items":{"type":"object","properties":{
                     "title":{"type":"string","description":"What this slide shows, as a short statement"},
                     "text":{"type":"string","description":"At most a few short sentences. Bold, `code` and web links are shown as such, other Markdown is not."},
@@ -261,16 +263,20 @@ internal class GridApi(private val project: Project) : Disposable {
             }
             val summary = required(arguments, "summary")
             val session = session(caller) ?: throw ToolException("This session is gone")
+            val pullRequest = arguments.string("pullRequest")?.trim()?.ifEmpty { null }
+            if (pullRequest != null && !PullRequests.isAddress(pullRequest)) {
+                throw ToolException("Nothing was reported yet. pullRequest must be the whole web address of the pull request, starting with https://. Leave it out if there is none")
+            }
             val slides = arguments.get("slides")?.takeUnless { it.isJsonNull || it.isJsonArray && it.asJsonArray.isEmpty }
             if (slides == null) {
-                manager.report(session, outcome, summary)
+                manager.report(session, outcome, summary, pullRequest = pullRequest)
                 return@GridTool CompletableFuture.completedFuture(json { addProperty("reported", true) })
             }
             if (session.owner != BOARD_OWNER) {
                 throw ToolException("Only a task of the task board can have slides. Report again without them and say in the summary what they show")
             }
             takeSlides(session, slides).thenApply {
-                manager.report(session, outcome, summary, it)
+                manager.report(session, outcome, summary, it, pullRequest)
                 json { addProperty("reported", true) }
             }
         },
@@ -489,6 +495,7 @@ internal class GridApi(private val project: Project) : Disposable {
     private fun describe(report: SessionReport, maxSummary: Int = Int.MAX_VALUE) = json {
         addProperty("outcome", report.outcome.name.lowercase())
         addProperty("summary", if (report.summary.length > maxSummary) report.summary.take(maxSummary) + "…" else report.summary)
+        report.pullRequest?.let { addProperty("pullRequest", it) }
         addProperty("at", Instant.ofEpochMilli(report.at).toString())
     }
 

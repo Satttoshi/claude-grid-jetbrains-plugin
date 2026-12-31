@@ -530,9 +530,9 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     private fun onEdt(action: () -> Unit) = ApplicationManager.getApplication().invokeLater(action, ModalityState.any(), project.disposed)
 
     /** Records what a worker says about its task; the session counts as finished once its turn ends. */
-    fun report(session: ClaudeSession, outcome: Outcome, summary: String, slides: Slides? = null) {
+    fun report(session: ClaudeSession, outcome: Outcome, summary: String, slides: Slides? = null, pullRequest: String? = null) {
         if (session !in _sessions) return
-        session.report = SessionReport(outcome, summary, System.currentTimeMillis(), slides)
+        session.report = SessionReport(outcome, summary, System.currentTimeMillis(), slides, pullRequest)
         // It has found a way without the answer, unless that is on its way.
         if (outcome == Outcome.DONE && session.delivery == null) session.setAside = null
         persistSessions()
@@ -543,7 +543,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
     /** Nobody will look at the slides of this session any more; it may be open or closed. Its report stays. */
     fun dropSlides(id: String) {
         _sessions.find { it.id == id }?.let { session ->
-            session.report = session.report?.let { SessionReport(it.outcome, it.summary, it.at) }
+            session.report = session.report?.let { SessionReport(it.outcome, it.summary, it.at, pullRequest = it.pullRequest) }
             persistSessions()
         }
         // A copy, because changes inside of an entry are not saved.
@@ -1126,6 +1126,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         it.reportSummary = report?.summary
         it.reportedAt = report?.at ?: 0L
         it.reportSlides = report?.slides?.toJson()
+        it.reportPullRequest = report?.pullRequest
         it.setAside = setAside?.toString()
         it.undelivered = delivery?.text
         it.atWork = isWorker && status.active
@@ -1181,7 +1182,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
         /** What a saved worker session reported, or null. */
         internal fun SessionState.toReport(): SessionReport? {
             val outcome = Outcome.entries.find { it.name == outcome } ?: return null
-            return SessionReport(outcome, reportSummary.orEmpty(), reportedAt, Slides.of(reportSlides))
+            return SessionReport(outcome, reportSummary.orEmpty(), reportedAt, Slides.of(reportSlides), reportPullRequest)
         }
 
         /**

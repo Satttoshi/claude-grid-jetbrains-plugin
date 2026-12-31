@@ -624,6 +624,21 @@ class GridApiTest : GridApiTestCase() {
         assertTrue("limit" in failure(Caller.External, GridApi.LIST_CLOSED_SESSIONS, """{"limit":"all"}"""))
     }
 
+    fun `test the pull request of a report has to be an address, and is kept with it`() {
+        val worker = createWorker()
+        fun report(address: String) = """{"outcome":"done","summary":"Jump works","pullRequest":"$address"}"""
+        for (wrong in listOf("12", "example.org/pull/12", "javascript:alert(1)", "see https://example.org/pull/12")) {
+            assertTrue("Nothing was reported yet" in failure(Caller.Pane(worker.id), GridApi.REPORT_RESULT, report(wrong)))
+        }
+        assertNull(worker.report)
+        call(Caller.Pane(worker.id), GridApi.REPORT_RESULT, report(""))
+        assertNull(worker.report!!.pullRequest)
+        call(Caller.Pane(worker.id), GridApi.REPORT_RESULT, report("https://example.org/pull/12"))
+        manager.close(worker)
+        assertEquals("https://example.org/pull/12", call(Caller.External, GridApi.GET_SESSION, """{"id":"${worker.id}"}""").getAsJsonObject("report").string("pullRequest"))
+        assertEquals("https://example.org/pull/12", manager.reopen(worker.id)!!.report?.pullRequest)
+    }
+
     fun `test the report survives reload, close and reopen`() {
         val worker = createWorker(extra = ""","model":"sonnet"""").also { finish(it, "blocked") }
         assertEquals("BLOCKED", ClaudeGridState.getInstance(project).state.sessions.single().outcome)
