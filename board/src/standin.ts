@@ -71,12 +71,14 @@ const choices = (): Slide[] => [
   { title: 'What the gauge answers', show: [{ kind: 'picture', src: 'data:image/png,nothing', before: drawing('<text x="640" y="430" font-size="110" text-anchor="middle">Locked</text>') }] },
 ];
 
+const pull = (number: number) => ({ name: `Pull request ${number}`, url: `https://example.org/weather/pull/${number}` });
+
 /** What happens to a task while an agent has it: after so many steps it asks, or it is done. */
 interface Script { steps: number; questions?: Question[]; said: string }
 
 const tasks = (): Omit<Task, 'seen'>[] => [
-  { key: 't31', number: 31, place: 'App', state: 'check', pane: true, text: 'Show the wind as an arrow that turns', slides: slides(),
-    said: 'The arrow points where the wind goes and turns the short way round. The number stays below it.\n\nTo see it: open the app and pull down to load again. `npm run demo` changes the wind every two seconds.\n\nIt is in [pull request 12](https://example.org/weather/pull/12), and the page is at http://localhost:4173/wind.' },
+  { key: 't31', number: 31, place: 'App', state: 'check', pane: true, text: 'Show the wind as an arrow that turns', slides: slides(), pullRequest: pull(12),
+    said: 'The arrow points where the wind goes and turns the short way round. The number stays below it.\n\nTo see it: open the app and pull down to load again. `npm run demo` changes the wind every two seconds.\n\nThe page is at http://localhost:4173/wind.' },
   { key: 't34', number: 34, place: 'App', state: 'ask', answerable: true, pane: true, since: minutes(6), text: 'Warn before frost\nA short message on the phone, not a sound.',
     questions: [{ question: 'When should the warning come?', options: [
       { label: 'The evening before', description: 'At 18:00, if the night is forecast below 0 °C' },
@@ -103,17 +105,17 @@ const rare = (): Omit<Task, 'seen'>[] => [
   { key: 't32', number: 32, place: 'Website', state: 'ask', pane: true, since: minutes(1), text: 'Put the forecast on the website', permission: 'It wants to run `npm publish --dry-run`' },
   { key: 't33', number: 33, place: 'Sensors', state: 'ask', pane: true, since: minutes(12), text: 'Count how often the wind turns',
     questions: [{ question: 'Is a gust of one second a turn?', options: [{ label: 'Yes' }, { label: 'No' }] }] },
-  { key: 't42', number: 42, place: 'App', state: 'sent', pane: true, text: 'Show the moon as well', said: 'The moon is on the start page now, with its phase.',
+  { key: 't42', number: 42, place: 'App', state: 'sent', pane: true, text: 'Show the moon as well', said: 'The moon is on the start page now, with its phase.', pullRequest: pull(13),
     sent: { message: 'Nice, but it is **too bright** at night.\nMake it half as bright, and /tidy when that is done.', at: minutes(4) } },
   { key: 't40', number: 40, place: 'App', state: 'sent', pane: true, text: 'Round the temperatures', said: 'They have no decimals any more.',
     sent: { message: 'Half degrees, please.', at: minutes(3), lost: 'Your message did not reach the agent. Start it, and its conversation is opened again with your message. What stands in the way may be in its pane.' } },
-  { key: 't52', number: 52, place: 'App', state: 'ready', text: 'Show how long it will rain', held: 'You stopped its agent, so it waits until you start it.' },
+  { key: 't52', number: 52, place: 'App', state: 'ready', text: 'Show how long it will rain', held: 'You stopped its agent, so it waits until you start it.', pullRequest: pull(17) },
   { key: 't43', number: 43, place: 'Sensors', state: 'working', pane: true, since: minutes(2), text: 'Name the sensors after their rooms',
     sent: { message: 'The one in the attic is called "Room 7".', at: minutes(5) } },
-  { key: 't48', number: 48, place: 'Website', state: 'stuck', pane: true, accepted: 'merge', text: 'Write the wind in words as well',
+  { key: 't48', number: 48, place: 'Website', state: 'stuck', pane: true, accepted: 'merge', text: 'Write the wind in words as well', pullRequest: pull(14),
     said: 'I did not merge [pull request 14](https://example.org/weather/pull/14). Since you looked at it, somebody has changed the same sentence on `main`: it says "breeze" where I have "light wind". Which one should stay?' },
-  { key: 't49', number: 49, place: 'App', state: 'sent', pane: true, accepted: 'merge', text: 'Remember the last city', said: 'The app opens with the city you looked at last.', sent: { at: minutes(1) } },
-  { key: 't50', number: 50, place: 'App', state: 'working', pane: true, accepted: 'merge', since: minutes(1), text: 'Show the sunrise' },
+  { key: 't49', number: 49, place: 'App', state: 'sent', pane: true, accepted: 'merge', text: 'Remember the last city', said: 'The app opens with the city you looked at last.', pullRequest: pull(15), sent: { at: minutes(1) } },
+  { key: 't50', number: 50, place: 'App', state: 'working', pane: true, accepted: 'merge', since: minutes(1), text: 'Show the sunrise', pullRequest: pull(16) },
   { key: 't51', number: 51, place: 'Docs', state: 'check', elsewhere: true, text: 'List the sensors that work', said: '2026-12-01, done: They are in a table now.' },
   { key: 't41', number: 41, place: 'Docs', state: 'idea', text: 'Draw the wiring of the rain gauge', hint: 'It is approved in the list, but not by you on this computer.' },
 ];
@@ -318,6 +320,7 @@ export function standIn(): Bridge {
         changed = true;
       } else if (step >= (scripts[task.key]?.steps ?? 4)) {
         Object.assign(task, { state: task.sent ? 'sent' : 'check', said: scripts[task.key]?.said ?? 'It is built and tried out.\n\nTo see it: open the app.' });
+        if (state.onAccept.how === 'merge') task.pullRequest ??= pull(Number(task.key.slice(1)) - 20);
         changed = true;
       }
     }

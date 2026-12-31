@@ -160,6 +160,10 @@ textarea::placeholder { color: var(--quiet); opacity: 1; }
 [data-open] > .head > .title { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
 .since { color: var(--quiet); font-variant-numeric: tabular-nums; padding-inline: .5rem; }
 .number { color: var(--quiet); font-variant-numeric: tabular-nums; }
+/* The pull request of a task: small, but easy to hit. */
+.pull { width: 2rem; height: 2rem; padding: .45rem; margin-inline: -.35rem; border: 0; border-radius: 6px; background: none; }
+.pull svg { display: block; fill: none; stroke: var(--link); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pull:hover { background: var(--line); }
 /* Why auto mode goes past it. Never cut off: without it nobody knows that something is wrong. */
 .held { padding: 0 .9rem .5rem 2.6rem; margin-top: -.4rem; color: var(--bad); font-size: .93rem; }
 /* What an approved task waits for. */
@@ -266,6 +270,7 @@ kbd { font: inherit; font-size: .92em; border: 1px solid var(--line); border-rad
 .slides::backdrop { background: var(--ground); }
 .slides > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .55rem .6rem .55rem 1.2rem; border-bottom: 1px solid var(--line); background: var(--panel); }
 .slides > header p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slides > header .link { flex: none; margin-left: auto; }
 .plain { flex: none; display: grid; place-items: center; width: 2.15rem; height: 2.15rem; border: 0; border-radius: 7px; background: none; color: var(--quiet); }
 .plain:hover { background: var(--hover); color: var(--text); }
 .plain:disabled { opacity: .35; pointer-events: none; }

@@ -375,7 +375,9 @@ class BoardTasks(private val project: Project) : Disposable {
                     stopped -> "stopped: ${whyStopped(agent)}"
                     else -> null
                 }
-                val notes = listOfNotNull(arrived?.let { noteFor(it, remembered.accepted) }, note)
+                val pullRequest = report?.pullRequest?.takeIf { it != PullRequests.of(task.notes) }?.let(PullRequests::note)
+                // What was reported stays the last: without a session it is all that the page can say.
+                val notes = listOfNotNull(arrived?.let { noteFor(it, remembered.accepted) }, pullRequest, note)
                 if (remembered.accepted != null && (remembered.message == null || arrived != null) && state == TaskState.CHECK && agent.report != null) {
                     finished += task
                     return@mapNotNull News(task.key, TaskState.DONE, notes, 0)
@@ -1161,6 +1163,12 @@ class BoardTasks(private val project: Project) : Disposable {
         addProperty("state", shown.name.lowercase())
         addProperty("text", task.text)
         maxOf(Pictures.last(task.text), remembered(task)?.pictures ?: 0).takeIf { it > 0 }?.let { addProperty("pictures", it) }
+        PullRequests.of(task.notes)?.let { address ->
+            add("pullRequest", JsonObject().apply {
+                addProperty("name", PullRequests.name(address))
+                addProperty("url", address)
+            })
+        }
         val agent = agentOf(task)
         val session = agent?.session
         if (session != null) addProperty("pane", true)

@@ -1,7 +1,7 @@
 // What the page and the plugin say to each other. Both sides check VERSION, so that a change to this file cannot go
 // unnoticed on the other side (dev.claudegrid.board.BoardPage).
 
-export const VERSION = 12;
+export const VERSION = 13;
 
 /**
  * `ask`: an agent waits for an answer. `check`: it says it is done. `stuck`: it cannot go on. `sent`: the user has sent it
@@ -80,6 +80,8 @@ export interface Task {
   /** What the agent has reported, or why it cannot go on. */
   said?: string;
   slides?: Slide[];
+  /** The one with the work on it, as soon as an agent has reported it, and from then on in every state. */
+  pullRequest?: { name: string; url: string };
   /** What its agent asks. One that is stuck has asked while the user was away, and gets the answer once an agent is free. */
   questions?: Question[];
   /** The questions can be answered here. Otherwise they are asked in its pane. */

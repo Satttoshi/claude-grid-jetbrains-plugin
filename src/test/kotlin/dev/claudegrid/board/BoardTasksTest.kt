@@ -118,8 +118,8 @@ class BoardTasksTest : GridApiTestCase() {
         return tasks.sessionOf(shown(title).string("key")!!)!!.also { hook(it, "SessionStart"); hook(it, "UserPromptSubmit"); settle() }
     }
 
-    private fun report(agent: ClaudeSession, outcome: String = "done", summary: String = "It is done.") {
-        call(Caller.Pane(agent.id), GridApi.REPORT_RESULT, """{"outcome":"$outcome","summary":"$summary"}""")
+    private fun report(agent: ClaudeSession, outcome: String = "done", summary: String = "It is done.", more: String = "") {
+        call(Caller.Pane(agent.id), GridApi.REPORT_RESULT, """{"outcome":"$outcome","summary":"$summary"$more}""")
         hook(agent, "Stop")
         settle()
     }
@@ -1351,6 +1351,46 @@ class BoardTasksTest : GridApiTestCase() {
         report(agent)
         assertTrue(isGone("Build"))
         assertEquals(listOf("working", "working"), listOf("Paint", "Water").map(::state))
+    }
+
+    private fun pull(number: Int) = "https://example.org/garden/pull/$number"
+    private fun pullRequest(title: String) = shown(title).getAsJsonObject("pullRequest")?.let { it.string("name") to it.string("url") }
+
+    fun `test a task leads to its pull request from the first report to the archive`() {
+        val agent = start("Water")
+        assertTrue("whatever the board does with pull requests", "`pullRequest` of report_result" in promptOf(agent))
+        assertNull(pullRequest("Water"))
+        report(agent, more = ""","pullRequest":" ${pull(7)} """")
+        assertEquals("Pull request 7" to pull(7), pullRequest("Water"))
+        assertEquals("It is done.", shown("Water").string("said"))
+
+        sendBack("Water", "The red ones, too")
+        assertEquals("sent" to pull(7), state("Water") to pullRequest("Water")?.second)
+        does("start", "Water")
+        assertEquals("working" to pull(7), state("Water") to pullRequest("Water")?.second)
+        report(agent, more = ""","pullRequest":"${pull(7)}"""")
+        assertEquals("it is noted once", 1, Files.readString(list).split("pull request: ").size - 1)
+        sendBack("Water", "In a new one, please")
+        does("start", "Water")
+        report(agent, more = ""","pullRequest":"${pull(8)}"""")
+        assertEquals("the last one counts", pull(8), pullRequest("Water")?.second)
+
+        does("back", "Water")
+        assertEquals("ready" to pull(8), state("Water") to pullRequest("Water")?.second)
+        val next = start("Water")
+        assertTrue("the next agent goes on there", "pull request: ${pull(8)}" in promptOf(next))
+        report(next)
+        assertEquals("nobody has to say it twice", pull(8), pullRequest("Water")?.second)
+        manager.close(next)
+        settle()
+        does("accept", "Water")
+        assertTrue(pull(8) in Files.readString(root.resolve(".claude-grid/ARCHIVE.md")))
+    }
+
+    fun `test without a session the page still says what was reported, and links to the pull request`() {
+        write("## Garden\n\n- [?] Water the roses <!-- 4 -->\n  > 2026-12-30, pull request: ${pull(7)}\n  > 2026-12-30, done: They are wet.\n")
+        read()
+        assertEquals("2026-12-30, done: They are wet." to pull(7), shown("Water").string("said") to pullRequest("Water")?.second)
     }
 
     fun `test what was started although it waits for a pull request knows about it`() {

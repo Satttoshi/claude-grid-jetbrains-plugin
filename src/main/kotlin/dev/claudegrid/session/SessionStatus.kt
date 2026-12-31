@@ -28,8 +28,11 @@ enum class SessionStatus(val settled: Boolean) {
 
 enum class Outcome { DONE, BLOCKED, FAILED }
 
-/** What a worker session said about its task when it finished. Only agents of the board have [slides]. */
-class SessionReport(val outcome: Outcome, val summary: String, val at: Long, val slides: Slides? = null)
+/**
+ * What a worker session said about its task when it finished. [pullRequest] is the web address of the one with its work, if
+ * there is one. Only agents of the board have [slides].
+ */
+class SessionReport(val outcome: Outcome, val summary: String, val at: Long, val slides: Slides? = null, val pullRequest: String? = null)
 
 /** A session to be started for a task. [owner] is the pane id of the caller, or [EXTERNAL_OWNER], or [BOARD_OWNER]. */
 class WorkerSpec(

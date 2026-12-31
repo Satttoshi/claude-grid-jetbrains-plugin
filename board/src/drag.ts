@@ -42,7 +42,7 @@ export function useDrag(order: string[], still: boolean, move: (key: string, bef
     const target = event.target as HTMLElement;
     const row = target.closest<HTMLElement>('.row.ready');
     const list = target.closest<HTMLElement>('.list');
-    if (event.button !== 0 || !row || !list || !target.closest('.head') || target.closest('.do, .untie') || newest.current.order.length < 2) return;
+    if (event.button !== 0 || !row || !list || !target.closest('.head') || target.closest('.do, .untie, .pull') || newest.current.order.length < 2) return;
     const { pointerId, clientX, clientY } = event;
     const board = event.currentTarget;
     const all = new AbortController();

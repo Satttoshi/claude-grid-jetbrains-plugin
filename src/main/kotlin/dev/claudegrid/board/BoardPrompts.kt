@@ -64,6 +64,7 @@ internal object BoardPrompts {
         When you are done or cannot go on, report with the tool report_result. The user reads your summary on the board, in a narrow column, and has not seen your work.
         Write a few short sentences to them: first what is different now, then how to see or try it (what to open, run or click). After that only what they have to know: what you could not check, what you decided for them, your commits.
         No numbers, no headings, nothing about how you worked, and nothing about what there was none of.
+        If there is a pull request with your work, for whatever reason, give its address as `pullRequest` of report_result: the task on the board links to it, so the summary does not need it.
 
         If there is something to see or hear, show it as well: the `slides` of report_result are a presentation that the user goes through before they accept your work.
         - The first slide has the result where it is seen or heard best. Then one thing per slide, few words, the picture or the sound does the talking.
@@ -84,7 +85,7 @@ internal object BoardPrompts {
             - Hand your work in as a pull request of its own, which is merged once the user has accepted it. They have asked for that, so you may push its branch and open it without asking again:
               - Do not switch the branch of this folder and change nothing in it, since the user and other agents use it. Fetch, then make a worktree with a new branch that starts from the remote's main branch: `git worktree add .claude/worktrees/task-${task.number} -b <branch> origin/main`, with the names this project uses. If git does not ignore `.claude/worktrees/`, add it to `.git/info/exclude`. Work and test only there.
               - Commit there, push the branch and open the pull request before you report that you are done. When the task is sent back, go on in the same one.
-              - Give the address of the pull request in your report, and say how to try the result from the worktree.
+              - Say in your report how to try the result from the worktree.
               - Do not merge. You are asked to once the user has accepted it.
               - If the task or the project's instructions want it differently, for example a commit right on the main branch, that counts. Without changes to files there is no pull request.
         """.trimIndent()
