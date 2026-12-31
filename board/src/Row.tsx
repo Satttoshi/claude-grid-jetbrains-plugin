@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { acceptMeans, doesOnAccept } from './Accept';
 import type { OwnButton, Question, Task, TaskLink } from './bridge';
 import { Field } from './Field';
-import { PictureField } from './Pictures';
+import { lastPicture, PictureField } from './Pictures';
 import { Button, Buttons, Glyph, PlaceName, Places, restOf, Rich, Since, SureButton, titleOf, useBoard, useDraft, type Shown } from './parts';
 import { Tiles } from './Slides';
 import { tip } from './Tips';
@@ -249,7 +249,7 @@ export function Reply({ task, hint, button, children }: ReplyProps) {
   return (
     <>
       {button && <p className="quiet">Sends <Rich text={/^\/\S+$/.test(button.prompt) ? `\`${button.prompt}\`` : button.prompt} /></p>}
-      <PictureField autoFocus={mode !== null} aria-label={hint} placeholder={hint} value={text} write={setText} send={send} />
+      <PictureField autoFocus={mode !== null} aria-label={hint} placeholder={hint} value={text} write={setText} send={send} before={task.pictures} />
       <Buttons>
         <Button main disabled={!button && !text.trim()} onClick={send}>{button?.name ?? 'Send'}</Button>
         {children ?? <Button onClick={() => setMode(null)}>Cancel</Button>}
@@ -325,7 +325,7 @@ function Editor({ task }: { task: Task }) {
   };
   return (
     <>
-      <PictureField autoFocus aria-label="Text of the task" value={text} write={setText} send={save} />
+      <PictureField autoFocus aria-label="Text of the task" value={text} write={setText} send={save} before={task.pictures} />
       <Buttons>
         <Button main disabled={!text.trim()} onClick={save}>Save</Button>
         <Button onClick={close}>Cancel</Button>
@@ -399,6 +399,7 @@ function Questions({ task, questions, children }: { task: Task; questions: Quest
               <PictureField
                 data-choice data-counts={answer.typed ? '' : undefined} aria-label={answer.typed ? 'Your own answer, chosen' : 'An answer of your own'}
                 placeholder="Or an answer of your own" value={answer.text} write={(text) => type(at, text)}
+                before={Math.max(task.pictures ?? 0, ...answers.map(({ text }, other) => (other === at ? 0 : lastPicture(text))))}
                 // Whoever has chosen something else since comes back to it.
                 onClick={() => { if (answer.text.trim()) change(at, { typed: true }); }} send={() => { if (answer.text.trim()) void send(change(at, { typed: true })); }}
               />

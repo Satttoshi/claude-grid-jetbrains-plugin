@@ -10,7 +10,7 @@ import java.util.Base64
 /** The page of the board (board/, built into one file) and the words it exchanges with the plugin (board/src/bridge.ts). */
 object BoardPage {
     /** Goes up with every change of what page and plugin say to each other; both sides check it. */
-    const val VERSION = 11
+    const val VERSION = 12
 
     private const val PLACE = "<!--claude-grid-->"
 

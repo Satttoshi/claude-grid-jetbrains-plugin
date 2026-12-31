@@ -61,16 +61,18 @@ textarea { position: relative; display: block; width: 100%; field-sizing: conten
 .box > .field textarea { border: 0; outline: 0; }
 .behind { position: absolute; inset: 1px auto 1px 1px; padding: var(--room); overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; line-height: 1.4; color: transparent; pointer-events: none; }
 .box > .field .behind { inset: 0 auto 0 0; }
-.behind mark, .skill { background: color-mix(in srgb, var(--link) 26%, transparent); border-radius: 4px; }
+.behind mark, .skill, .mention { background: color-mix(in srgb, var(--link) 26%, transparent); border-radius: 4px; }
 .behind mark { color: inherit; box-shadow: 0 0 0 .13rem color-mix(in srgb, var(--link) 26%, transparent); }
-.skill { color: var(--text); padding: .05em .3em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.skill, .mention { color: var(--text); padding: .05em .3em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .link { color: var(--link); text-decoration: underline; text-underline-offset: .15em; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); border-radius: 3px; cursor: pointer; }
 .link:hover { text-decoration-color: currentColor; }
 .link code { color: inherit; }
+.mention { white-space: nowrap; }
 /* Pictures of the user: small in a text or below its field, and as large as the board. */
-.picture > button { display: block; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); cursor: zoom-in; overflow: hidden; }
+.picture > button { position: relative; display: block; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); cursor: zoom-in; overflow: hidden; }
 .picture > button:hover { border-color: var(--link); }
-.picture > button img { display: block; height: 5.4rem; min-width: 3rem; max-width: min(11rem, 60vw); object-fit: cover; object-position: top; }
+.picture > button img { display: block; height: 5.4rem; min-width: 5.4rem; max-width: min(11rem, 60vw); object-fit: cover; object-position: top; }
+.picture small { position: absolute; left: .3rem; bottom: .3rem; padding: 0 .4rem; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); font-size: .93rem; }
 p > .picture { display: inline-block; vertical-align: top; margin: .2rem .25rem .2rem 0; }
 .picture > .large { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; max-width: 96vw; overflow: hidden; cursor: zoom-out; background: var(--ground); }
 .large::backdrop { background: #0009; }
