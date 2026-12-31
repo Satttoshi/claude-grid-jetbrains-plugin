@@ -977,7 +977,7 @@ class BoardTasks(private val project: Project) : Disposable {
         if (message == null || !goesOn) return onEdt { fileAway(task) }
         onEdt { keep(task, message, next) }
         // Otherwise it waits like one that was sent back.
-        if (onEdt { manager.freeWorkers > 0 && (!board.auto || nextToSend(checkNotNull(known).list)?.key == task.key) }) deliver(task)
+        if (onEdt { manager.freeWorkers > 0 && (!board.auto || nextToSend(checkNotNull(known).list)?.key == task.key) }) deliver(task) else onEdt { putAway(task) }
     }
 
     /** Lets go of a [task] that is in the archive by now. */
@@ -1012,7 +1012,19 @@ class BoardTasks(private val project: Project) : Disposable {
             sent = task.copy(number = task.number ?: nextNumber(list))
             list.replace(task, sent)
         }
-        onEdt { keep(sent, message, remembered(sent)?.accepted?.takeIf { answers }) }
+        onEdt {
+            keep(sent, message, remembered(sent)?.accepted?.takeIf { answers })
+            putAway(sent)
+        }
+    }
+
+    /**
+     * The pane of a [task] whose message has to wait makes room in the grid until its agent goes on ([send]). It stays where auto
+     * mode sends the message at once, or it would only flicker.
+     */
+    private fun putAway(task: ListedTask) {
+        if (shown(task) != Shown.SENT || nextToSend(checkNotNull(known).list)?.key == task.key) return
+        sessionOf(task)?.let(manager::putAway)
     }
 
     /** Gives an agent what the user has sent back. The list says so once Claude has confirmed that, see [follow]. */
@@ -1044,6 +1056,8 @@ class BoardTasks(private val project: Project) : Disposable {
         val id = remembered(task)?.session ?: return false
         sessionOf(task)?.let { session ->
             if (manager.sendPrompt(session, message, reopened, confirms)) {
+                // Somebody works there again, so it is seen like every other agent that begins.
+                manager.bringOut(session)
                 return true.also { handOver(task) }
             }
             // Its pane is there, but Claude is not: it was ended there, or the IDE was restarted.
