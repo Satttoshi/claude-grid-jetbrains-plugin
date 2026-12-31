@@ -145,6 +145,8 @@ class BoardTaskState : BaseState() {
     var compared by string()
     /** The highest number of a picture in what the user has written to its agents, so that the next one gets another. */
     var pictures by property(0)
+    /** When it went to the archive, or 0 while it is on the board. The rest is kept, so that the user can bring it back. */
+    var archivedAt by property(0L)
 }
 
 /**

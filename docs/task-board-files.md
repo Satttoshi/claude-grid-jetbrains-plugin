@@ -5,7 +5,7 @@ Everything the board needs in a project is in the folder `.claude-grid/`. Commit
 | File | What it is |
 | --- | --- |
 | `TASKS.md` | The [task list](#the-task-list) |
-| `ARCHIVE.md` | What you have accepted |
+| `ARCHIVE.md` | What you have accepted. The board can [bring it back](task-board.md#bring-back-what-you-have-accepted) |
 | `pictures/` | Pictures you have pasted. One is deleted when no task, message or draft has it any more; what is in the archive stays |
 | `instructions.md` | Optional: [what every agent gets](#what-agents-get) with its task |
 | `report.md` | Optional: [what a report has to show](#what-agents-get) |

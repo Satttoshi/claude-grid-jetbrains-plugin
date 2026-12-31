@@ -169,6 +169,21 @@ class TaskListTest {
     }
 
     @Test
+    fun `what comes back from the archive is as it was before`() {
+        val before = "# Tasks\n\n## Garden\n\n- [?] Water <!-- 7 ok=1 -->\n  far away\n  > 2026-01-01, done: It is wet.\n\n## Shed\n"
+        write(before.replace("[?]", "[x]"))
+        files.writeAndArchive(files.read(), "2026-01-02")
+        val water = files.readArchive().tasks.single()
+        assertEquals("2026-01-02", water.acceptedOn)
+        files.write(files.read().bringBack(water))
+        files.removeArchived(water)
+        assertEquals(before, Files.readString(files.list))
+        assertTrue(files.readArchive().tasks.isEmpty())
+        assertEquals("one that was moved there by hand", listOf("2026-01-01, done: It is wet."), water.notAccepted().notAccepted().notes)
+        assertEquals("a category that is gone comes back, too", "## Shed\n\n## Garden\n\n- [?] Water <!-- 7 ok=1 -->\n  far away\n  > 2026-01-01, done: It is wet.\n", TaskList("## Shed\n").bringBack(water).toString())
+    }
+
+    @Test
     fun `line ends and the mark at the start of the file stay`() {
         write("\uFEFF## Garden\r\n\r\n- [ ] Water\r\n\r\n## Shed\r\n")
         val list = files.read()

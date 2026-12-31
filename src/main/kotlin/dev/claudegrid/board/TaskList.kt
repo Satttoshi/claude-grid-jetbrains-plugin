@@ -16,7 +16,7 @@ data class ListedTask(
     val number: Int? = null,
     /** The fingerprint of the text that was approved. */
     val approved: String? = null,
-    /** What was reported or sent back, the newest last. */
+    /** What was reported or sent back, the newest last. In the archive the last one says when it was accepted. */
     val notes: List<String> = emptyList(),
     /** Its number, or for a new idea something made of its text. */
     val key: String = "",
@@ -27,6 +27,12 @@ data class ListedTask(
 ) {
     val title: String get() = text.substringBefore('\n')
     val fingerprint: String get() = TaskList.fingerprint(text)
+
+    /** The day it was accepted, if it is in the archive. */
+    val acceptedOn: String? get() = notes.lastOrNull()?.let(TaskList.ACCEPTED::matchEntire)?.groupValues?.get(1)
+
+    /** As it was before it was accepted. */
+    fun notAccepted() = copy(state = TaskState.CHECK, notes = if (acceptedOn != null) notes.dropLast(1) else notes)
 
     fun approve(number: Int) = copy(state = TaskState.READY, number = this.number ?: number, approved = fingerprint)
 
@@ -137,8 +143,16 @@ class TaskList private constructor(private val lines: List<String>) {
     fun archive(task: ListedTask, day: String): TaskList {
         val there = tasks.firstOrNull { it.number == task.number && it.fingerprint == task.fingerprint }
         val without = if (there != null) remove(there) else this
-        val ready = if (without.place(task.place) != null) without else without.addHeading(task.place)
-        return ready.add(task.copy(place = ready.place(task.place)!!.name, state = TaskState.DONE, notes = task.notes + "$day, accepted"))
+        return without.addWithPlace(task.copy(state = TaskState.DONE, notes = task.notes + "$day, accepted"))
+    }
+
+    /** Adds a [task] of the archive, which waits for the user again as if it had never been accepted. */
+    fun bringBack(task: ListedTask): TaskList = addWithPlace(task.notAccepted())
+
+    /** Adds [task], and its category if that is not there. */
+    private fun addWithPlace(task: ListedTask): TaskList {
+        val ready = if (place(task.place) != null) this else addHeading(task.place)
+        return ready.add(task.copy(place = ready.place(task.place)!!.name))
     }
 
     private fun addHeading(name: String) = TaskList(lines.dropLastWhile { it.isBlank() } + listOf("", "## $name"))
@@ -236,6 +250,7 @@ class TaskList private constructor(private val lines: List<String>) {
         private val COMMENT = Regex("\\s*<!--\\s*(\\d{1,9})(?:\\s+ok=([0-9a-f]+))?\\s*-->\\s*\\z")
         private val FENCE = Regex("^(```|~~~)")
         private val QUOTE = Regex("^(\\s*)>")
+        internal val ACCEPTED = Regex("(\\d{4}-\\d{2}-\\d{2}), accepted")
 
         /** The same for every way to break the lines of a text. */
         fun fingerprint(text: String): String =

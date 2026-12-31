@@ -154,7 +154,7 @@ class BoardTasksTest : GridApiTestCase() {
         assertFalse("Water" in Files.readString(list))
         assertTrue("They are wet" in Files.readString(list.resolveSibling("ARCHIVE.md")))
         assertEmpty(manager.sessions)
-        assertEmpty(memory.boardTasks)
+        assertTrue("only for the archive", memory.boardTasks.single().archivedAt > 0)
     }
 
     fun `test an approval counts only on the computer where it was given`() {
@@ -1265,6 +1265,119 @@ class BoardTasksTest : GridApiTestCase() {
         assertFalse("looking at it once does not keep it", agent in manager.sessions)
     }
 
+    // --- The archive ---
+
+    /** What the page shows of the archive. */
+    private fun archived(): List<JsonObject> {
+        var answer: List<JsonObject>? = null
+        tasks.archive { all, refusal -> assertNull(refusal); answer = all!!.map { it.asJsonObject } }
+        PlatformTestUtil.waitWithEventsDispatching("no answer", { answer != null }, 20)
+        return answer!!
+    }
+
+    private fun bringBack(title: String) = ask("bringBack", archived().single { it.string("text")!!.startsWith(title) })
+    private val done get() = tasks.picture()!!["done"].asInt
+
+    fun `test a task that was accepted by mistake comes back with its agent`() {
+        val agent = start("Water")
+        report(agent, summary = "Bed 3 is wet.", more = ""","pullRequest":"https://example.org/pull/7"""")
+        val before = shown("Water").deepCopy().apply { remove("pane") }
+        val lines = Files.readString(list)
+        does("accept", "Water")
+        assertTrue(isGone("Water"))
+        val task = archived().single()
+        assertEquals(listOf("Water the roses\nOnly in the evening.", "Garden", "1", "Bed 3 is wet.", java.time.LocalDate.now().toString()), listOf("text", "place", "number", "said", "day").map(task::string))
+        assertEquals("Pull request 7", task.getAsJsonObject("pullRequest").string("name"))
+
+        assertNull(bringBack("Water"))
+        assertEquals("as if nothing had happened", lines, Files.readString(list))
+        assertEquals(before.apply { addProperty("key", "1") }, shown("Water"))
+        assertEquals(0, done)
+        assertEmpty(archived())
+        assertFalse("Water" in archive)
+        read()
+        assertEquals("the report is not noted twice", lines, Files.readString(list))
+
+        goesOn("Water", "The red ones, too")
+        assertEquals("the same agent goes on", agent.id, manager.sessions.single().id)
+        assertTrue("The red ones, too" in promptOf(agent))
+        val again = agent("Water")
+        hook(again, "SessionStart")
+        prompt(again, promptOf(again))
+        report(again, summary = "All of them.")
+        does("accept", "Water")
+        assertEquals("All of them.", archived().single().string("said"))
+    }
+
+    fun `test what was done after accepting stays when a task comes back`() {
+        assertNull(onAccept("commit"))
+        val agent = start("Water")
+        report(agent, summary = "They are wet.")
+        does("accept", "Water")
+        settle()
+        report(agent, summary = "Committed as abc123.")
+        assertTrue(isGone("Water"))
+        assertNull(bringBack("Water"))
+        assertEquals(listOf("check", null, "Committed as abc123."), shown("Water").let { listOf(it.string("state"), it.string("accepted"), it.string("said")) })
+        assertTrue("whoever goes on reads it", "finishing: its agent commits the changes" in Files.readString(list))
+        assertNull(shown("Water")["elsewhere"])
+    }
+
+    fun `test a task no session knows comes back as well, and gets a new agent`() {
+        Files.writeString(list.resolveSibling("ARCHIVE.md"), "# Done tasks\n\n## Attic\n\n- [x] Sweep it <!-- 4 ok=1 -->\n  > 2026-01-01, done: It is clean.\n  > 2026-01-02, accepted\n")
+        read()
+        assertEquals("2026-01-01, done: It is clean.", archived().single().string("said"))
+        assertNull(bringBack("Sweep"))
+        assertTrue("its category is there again", Files.readString(list).endsWith("## Attic\n\n- [?] Sweep it <!-- 4 ok=1 -->\n  > 2026-01-01, done: It is clean.\n"))
+        assertTrue(shown("Sweep")["elsewhere"].asBoolean)
+        goesOn("Sweep", "Behind the chest, too")
+        val prompt = promptOf(manager.sessions.single())
+        assertTrue(prompt, "done: It is clean." in prompt && "sent back: Behind the chest, too" in prompt)
+    }
+
+    fun `test what was accepted last is on top of the archive`() {
+        Files.writeString(
+            list.resolveSibling("ARCHIVE.md"),
+            "## Garden\n\n- [x] Old <!-- 1 -->\n  > 2026-01-01, accepted\n- [x] Newer <!-- 2 -->\n  > 2026-01-03, accepted\n\n" +
+                "## Shed\n\n- [x] By hand\n- [x] Between <!-- 3 -->\n  > 2026-01-02, accepted\n",
+        )
+        write("## Garden\n\n- [?] Rake <!-- 5 -->\n\n## Shed\n\n- [?] Paint <!-- 6 -->\n")
+        read()
+        does("accept", "Paint")
+        does("accept", "Rake")
+        assertEquals(listOf("Rake", "Paint", "Newer", "Between", "Old", "By hand"), archived().map { it.string("text") })
+        assertNull(bringBack("Paint"))
+        does("accept", "Paint")
+        assertEquals("Paint", archived().first().string("text"))
+    }
+
+    fun `test a task only comes back once, and as it was seen`() {
+        report(start("Water"))
+        does("accept", "Water")
+        val task = archived().single()
+        assertEquals("This task is no longer in the archive.", ask("bringBack", task.deepCopy().apply { addProperty("seen", "other") }))
+        assertNull(ask("bringBack", task))
+        assertEquals("This task is no longer in the archive.", ask("bringBack", task))
+        assertEquals("check", state("Water"))
+
+        does("accept", "Water")
+        write("## Garden\n\n- [ ] Something else <!-- 1 -->\n")
+        assertEquals("Task 1 is on the board already.", bringBack("Water"))
+        assertEquals("nothing is lost", 1, archived().size)
+    }
+
+    fun `test a task that comes back starts nothing by itself`() {
+        report(start("Water"))
+        does("accept", "Water")
+        auto(true)
+        assertNull(bringBack("Water"))
+        assertEquals("check", state("Water"))
+        does("back", "Water")
+        assertEquals("ready", state("Water"))
+        assertNotNull(shown("Water")["held"])
+        assertEmpty(manager.sessions)
+    }
+
     // --- What comes after accepting ---
 
     private fun onAccept(how: String, prompt: String? = null) = ask("onAccept", more = ""","how":"$how"""" + prompt?.let { ""","prompt":"$it"""" }.orEmpty())
@@ -1291,7 +1404,7 @@ class BoardTasksTest : GridApiTestCase() {
         for (note in listOf("done: They are wet.", "done: Committed as abc123.", ", accepted")) assertTrue(note, note in archive)
         assertEquals(1, tasks.picture()!!["done"].asInt)
         assertEmpty(manager.sessions)
-        assertEmpty(memory.boardTasks)
+        assertTrue("only for the archive", memory.boardTasks.single().archivedAt > 0)
     }
 
     fun `test an agent that cannot do the rest waits for the user`() {
@@ -1749,6 +1862,16 @@ class BoardTasksTest : GridApiTestCase() {
         settle()
         assertEquals("and the end of the session", 3, shown("Water").getAsJsonArray("slides").size())
         does("accept", "Water")
+        assertNotNull("it may have been a mistake", manager.closedSessions.first().reportSlides)
+        assertNull(bringBack("Water"))
+        assertEquals(slides, shown("Water").getAsJsonArray("slides").map { it.asJsonObject })
+        does("accept", "Water")
+
+        write(Files.readString(list) + "\n## Shed\n\n" + (1..BoardTasks.KEPT_SLIDES).joinToString("\n") { "- [?] Tool ${'A' + it} <!-- ${it + 10} ok=1 -->" } + "\n")
+        read()
+        for (number in 1 until BoardTasks.KEPT_SLIDES) does("accept", "Tool ${'A' + number}")
+        assertNotNull(manager.closedSessions.first().reportSlides)
+        does("accept", "Tool ${'A' + BoardTasks.KEPT_SLIDES}")
         assertNull("nobody will look at them again", manager.closedSessions.first().reportSlides)
         assertEquals("They are wet.", manager.closedSessions.first().reportSummary)
     }

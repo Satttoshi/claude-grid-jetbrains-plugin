@@ -402,6 +402,16 @@ class BoardTest : BasePlatformTestCase() {
         assertEquals("the page knows the change before it gets the answer", "answer", before.last())
     }
 
+    fun `test the page gets the archive when it asks for it`() {
+        val page = pageWith("## Garden\n\n- [?] Water the roses <!-- 3 -->\n")
+        assertTrue(page.act("accept")["ok"].asBoolean)
+        page.say("""{"version":${BoardPage.VERSION},"id":8,"do":"archive"}""")
+        settle()
+        val answer = page.last("answer").also { assertEquals(8, it["id"].asInt) }.getAsJsonObject("answer")
+        assertEquals("Water the roses", answer.getAsJsonArray("archive").single().asJsonObject["text"].asString)
+        assertFalse("only then", page.last("state").toString().contains("roses"))
+    }
+
     fun `test a pasted picture gets its name as the answer`() {
         val page = pageWith("## Garden\n\n- [ ] Water the roses\n")
         fun paste(data: String): JsonObject {

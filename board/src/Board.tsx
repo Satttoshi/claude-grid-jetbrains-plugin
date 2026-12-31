@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import type { BoardState, Bridge, Look, OnAccept, OwnButton, Skill, Task, TaskAsk } from './bridge';
+import type { Archived, BoardState, Bridge, Look, OnAccept, OwnButton, Skill, Task, TaskAsk } from './bridge';
 import { PICTURE } from './bridge';
 import { AcceptMenu, acceptMeans } from './Accept';
+import { Archive } from './Archive';
 import { Glide, LEAVE_TIME } from './Glide';
 import { useDrag } from './drag';
 import { PictureField } from './Pictures';
@@ -242,6 +243,20 @@ export function Board({ bridge }: { bridge: Bridge }) {
     });
   }, [act, drafts]);
 
+  const bringBack = useCallback(async ({ key, seen }: Archived) => {
+    const answer = await bridge.ask({ do: 'bringBack', key, seen });
+    if (!answer.ok) return answer.error;
+    // Its next step is to accept it, and one click or Enter too many would do that again.
+    changed.current.set(key, performance.now());
+    choose(key);
+    setNews('It waits for you again');
+    requestAnimationFrame(() => {
+      titleButton(key)?.focus({ preventScroll: true });
+      titleButton(key)?.closest('.row')?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    });
+    return null;
+  }, [bridge, choose, still]);
+
   const toggle = useCallback((key: string) => {
     const opens = open !== key;
     choose(opens ? key : null);
@@ -349,7 +364,7 @@ export function Board({ bridge }: { bridge: Bridge }) {
           {where === 'idea' ? <><Key name="Enter" does="adds it" /><Key name={`${CTRL} Enter`} does="approves it, too" /><Key name={`${CTRL} V`} does="adds a screenshot" wide /></> : (
             <>{rows.length > 0 && <Key name="↑ ↓" does="choose" />}{chosen && <Key name="Enter" does={overLimit ? 'starts anyway' : (chosen.state === 'ask' && !chosen.task.answerable ? ENTER.working : ENTER[chosen.state]) ?? ''} />}{chosen?.state === 'ready' && ready.length > 1 && !overLimit && <Key name={`${ALT} ↑ ↓`} does="moves" />}{where && (overLimit || chosen?.state !== 'ready') && <Key name="Esc" does={overLimit ? 'cancels' : 'back'} />}</>
           )}
-          {state !== NOTHING && <span className="done">{state.done} done</span>}
+          {state !== NOTHING && (state.done ? <Archive done={state.done} bringBack={bringBack} /> : <span className="done">0 done</span>)}
         </footer>
         <p className="unseen" aria-live="polite">{news}</p>
         {presented && shown && (
