@@ -1351,6 +1351,18 @@ class BoardTasksTest : GridApiTestCase() {
         assertEquals("Paint", archived().first().string("text"))
     }
 
+    fun `test the archive also shows tasks of the same day whose time nobody knows`() {
+        val today = java.time.LocalDate.now()
+        // As from an older version, another computer or by hand.
+        Files.writeString(list.resolveSibling("ARCHIVE.md"), "## Garden\n\n- [x] By hand\n  > $today, accepted\n- [x] Elsewhere <!-- 8 -->\n  > $today, accepted\n")
+        write("## Garden\n\n- [?] Rake <!-- 5 -->\n")
+        read()
+        does("accept", "Rake")
+        assertEquals(listOf("Rake", "Elsewhere", "By hand"), archived().map { it.string("text") })
+        assertNull(bringBack("Elsewhere"))
+        assertEquals("check", state("Elsewhere"))
+    }
+
     fun `test a task only comes back once, and as it was seen`() {
         report(start("Water"))
         does("accept", "Water")
