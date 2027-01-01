@@ -1026,9 +1026,10 @@ class BoardTasks(private val project: Project) : Disposable {
             val all = files.readArchive().tasks
             tasks = onEdt {
                 // The file knows the day and the order within a category, and what was accepted on this computer has a time as well.
+                // Tasks without one need a Long, too: a plain 0 would be an Int here, which cannot be compared with the others.
                 val newest = all.withIndex().sortedWith(
                     compareByDescending<IndexedValue<ListedTask>> { it.value.acceptedOn.orEmpty() }
-                        .thenByDescending { remembered(it.value)?.archivedAt ?: 0 }.thenByDescending { it.index },
+                        .thenByDescending { remembered(it.value)?.archivedAt ?: 0L }.thenByDescending { it.index },
                 )
                 JsonArray().apply { newest.take(SHOWN_ARCHIVED).forEach { add(archived(it.value)) } }
             }
