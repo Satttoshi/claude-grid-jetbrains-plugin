@@ -81,6 +81,12 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.12.3</h3>
+            <ul>
+              <li>Fixed: the list of accepted tasks on the task board did not open, with an error about "java.lang.Long", once
+                  some tasks of a day were accepted with 1.12.0 or later and others with an older version, by hand or on
+                  another computer.</li>
+            </ul>
             <h3>1.12.2</h3>
             <ul>
               <li>Fixed: on a Mac, some films on the slides of a task only said "This file cannot be shown", or did so after you
