@@ -42,7 +42,7 @@ class BoardTest : BasePlatformTestCase() {
     override fun setUp() {
         super.setUp()
         manager = ClaudeSessionManager.getInstance(project)
-        manager.terminalFactory = { _, workDir, name, env -> FakeTerminal(workDir, name, env) }
+        manager.terminalFactory = { _, workDir, name, env, seen -> FakeTerminal(workDir, name, env, seen = seen) }
         board = BoardManager.getInstance(project)
         root = Files.createTempDirectory("claude-grid-board")
         BoardTasks.getInstance(project).root = root
@@ -193,6 +193,41 @@ class BoardTest : BasePlatformTestCase() {
         host.show(GridView.BOARD)
         manager.createSession()
         assertEquals(GridView.PANES, host.view)
+    }
+
+    private fun begins() = manager.createWorker(WorkerSpec(BOARD_OWNER, "Water the roses", "Water the roses")).terminal as FakeTerminal
+
+    fun `test an agent starts at once where nobody sees its pane, and with the size of its pane where somebody does`() {
+        assertFalse("there are no panes yet", begins().seen)
+        size(1200)
+        // From here on the host is on the screen, as far as Swing can tell.
+        host.addNotify()
+        assertTrue(begins().seen)
+        part(GridView.BOARD).doClick()
+        assertFalse("behind the board its pane may not be seen for hours", begins().seen)
+        part(GridView.BOTH).doClick()
+        assertTrue(begins().seen)
+        host.removeNotify()
+        assertFalse("the tool window is closed", begins().seen)
+    }
+
+    fun `test what was open the last time starts behind the board as well`() {
+        fun restored(): FakeTerminal {
+            val saved = ClaudeGridState.getInstance(project).state.sessions.toList()
+            val old = manager
+            manager = ClaudeSessionManager(project).also { it.terminalFactory = old.terminalFactory }
+            Disposer.register(testRootDisposable, manager)
+            project.replaceService(ClaudeSessionManager::class.java, manager, testRootDisposable)
+            old.sessions.toList().forEach { old.close(it) }
+            ClaudeGridState.getInstance(project).state.sessions = saved.toMutableList()
+            GridWithBoard.create(project, testRootDisposable)
+            return manager.sessions.single().terminal as FakeTerminal
+        }
+        manager.createSession()
+        assertTrue("its pane is there in a moment", restored().seen)
+        board.enabled = true
+        board.alone = true
+        assertFalse(restored().seen)
     }
 
     fun `test a board that is switched off gives the room back to the panes`() {

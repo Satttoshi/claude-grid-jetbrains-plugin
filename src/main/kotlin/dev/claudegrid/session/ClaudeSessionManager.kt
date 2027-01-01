@@ -143,8 +143,15 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
 
     val focusedSession: ClaudeSession? get() = visibleSessions.let { v -> v.find { it.id == focusedId } ?: v.firstOrNull() }
 
-    /** Creates the terminal of a session; replaced by a fake in tests. */
-    internal var terminalFactory: (Project, String, String, Map<String, String>) -> EmbeddedTerminal = TerminalCompat::create
+    /** Creates the terminal of a session; replaced by a fake in tests. The last one is [panesSeen]. */
+    internal var terminalFactory: (Project, String, String, Map<String, String>, Boolean) -> EmbeddedTerminal = TerminalCompat::create
+
+    /**
+     * Whether the user sees the panes, or is about to. Then a terminal waits for its pane, to begin with the right size. Behind
+     * the board, or while the tool window is closed, that could take forever, and the agents have to work there as well.
+     * The grid knows it; without one there are no panes.
+     */
+    internal var panesSeen: () -> Boolean = { false }
 
     /** Whether the pane's claude is alive, i.e. text sent to the terminal does not end up in the shell; replaced in tests. */
     internal var claudeRunning: (ClaudeSession) -> Boolean =
@@ -708,7 +715,7 @@ class ClaudeSessionManager(private val project: Project) : Disposable {
             ConversationTracker.DIR_ENV to ConversationTracker.dir.toString(),
         ) + GridApiAccess.getInstance(project).paneEnv(session.id)
         val terminal = try {
-            terminalFactory(project, session.workDir, session.name, env)
+            terminalFactory(project, session.workDir, session.name, env, panesSeen())
         } catch (e: Throwable) {
             session.delivery?.pending = false
             throw e

@@ -47,6 +47,9 @@ class BoardManager(private val project: Project) {
             changed()
         }
 
+    /** The user has chosen to see only the board. */
+    val hidesPanes: Boolean get() = enabled && shown && alone
+
     /**
      * Auto mode: approved tasks start by themselves as soon as an agent is free. [BoardTasks] switches it, since something
      * may have to start then.

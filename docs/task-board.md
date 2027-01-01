@@ -23,7 +23,7 @@ The switch in the title bar of the tool window chooses what you see:
 
 - **Grid**: only the panes.
 - **Both**: the board to the right of the panes. Drag the line between them to change its width.
-- **Board**: only the board.
+- **Board**: only the board. Agents start and work behind it all the same.
 
 A narrow window has room for one of them, and its title bar leaves out the buttons that every pane has as well.
 

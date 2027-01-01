@@ -11,7 +11,7 @@ class SessionDoneTest : BasePlatformTestCase() {
     override fun setUp() {
         super.setUp()
         manager = ClaudeSessionManager.getInstance(project)
-        manager.terminalFactory = { _, workDir, name, env -> FakeTerminal(workDir, name, env).also { terminals += it } }
+        manager.terminalFactory = { _, workDir, name, env, seen -> FakeTerminal(workDir, name, env, seen = seen).also { terminals += it } }
     }
 
     override fun tearDown() {

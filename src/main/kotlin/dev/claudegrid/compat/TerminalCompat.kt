@@ -3,6 +3,8 @@ package dev.claudegrid.compat
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.terminal.TerminalTitle
@@ -26,18 +28,23 @@ import javax.swing.JComponent
  * See plan.md "Decisions log" for why this API was chosen.
  */
 object TerminalCompat {
-    fun create(project: Project, workDir: String, name: String, env: Map<String, String>): EmbeddedTerminal {
+    /**
+     * The platform starts the shell only once the terminal is seen, so that it begins with the size of its pane. With [seen]
+     * off nobody can tell when that will be, so it starts at once, with a size of its own.
+     */
+    fun create(project: Project, workDir: String, name: String, env: Map<String, String>, seen: Boolean): EmbeddedTerminal {
         val manager = TerminalToolWindowTabsManager.getInstance(project)
         val tab = manager.createTabBuilder()
             .workingDirectory(workDir)
             .tabName(name)
             .envVariables(env)
             .requestFocus(false)
+            .deferSessionStartUntilUiShown(seen)
             .closeOnProcessTermination(false)
             .createTab()
         // Removes the tab from the Terminal tool window but keeps the process alive; tab.content owns the lifetime.
         manager.detachTab(tab)
-        return ReworkedTerminal(tab, project)
+        return ReworkedTerminal(tab, project).also { if (!seen) it.tellSizeOnceRunning() }
     }
 
     /**
@@ -95,6 +102,25 @@ private class ReworkedTerminal(private val tab: TerminalToolWindowTab, private v
         tab.view.coroutineScope.launch {
             val path = withContext(Dispatchers.IO) { TerminalCompat.shellPath(project) }
             withContext(Dispatchers.EDT) { action(path) }
+        }
+    }
+
+    /**
+     * The platform tells the shell about the size of the pane whenever that changes, but forgets it while the shell is not there
+     * yet. A pane that came up in that moment would keep the wrong size, so the change is made once more.
+     */
+    fun tellSizeOnceRunning() {
+        tab.view.coroutineScope.launch(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+            tab.view.sessionState.first { it != TerminalViewSessionState.NotStarted }
+            val component = tab.view.component
+            val size = component.size
+            // Without a size it has not been in a pane yet, and gets one there.
+            if (size.width == 0 || size.height <= 1) return@launch
+            // The size is read when the change is reported, which is after this, so nobody sees the smaller one.
+            component.setSize(size.width, size.height - 1)
+            component.validate()
+            component.size = size
+            component.validate()
         }
     }
 
