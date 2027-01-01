@@ -5,6 +5,7 @@ import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.jcef.JBCefApp
+import com.intellij.ui.jcef.JBCefAppRequiredArgumentsProvider
 import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.ui.jcef.JBCefBrowserBase
 import com.intellij.ui.jcef.JBCefJSQuery
@@ -20,6 +21,15 @@ internal class JcefBoardBrowsers : BoardBrowsers {
 
     override fun create(background: Color, page: (send: String) -> String, hear: (String) -> Unit): BoardBrowser =
         JcefBoardBrowser(background, page, hear)
+}
+
+/**
+ * Lets the IDE's browser decode films itself. On a Mac it gives them to the system, which fails at some VP9 films right after
+ * their first frame (`DecoderStatus::104`, seen in 2026.3.2), and by then the browser does not try another decoder any more.
+ * There is no switch for a single page, so this counts for the whole IDE, from its next start on. Registered for macOS only.
+ */
+internal class FilmsWithoutHardware : JBCefAppRequiredArgumentsProvider {
+    override val options: List<String> get() = listOf("--disable-accelerated-video-decode")
 }
 
 private class JcefBoardBrowser(background: Color, page: (send: String) -> String, hear: (String) -> Unit) : BoardBrowser {
