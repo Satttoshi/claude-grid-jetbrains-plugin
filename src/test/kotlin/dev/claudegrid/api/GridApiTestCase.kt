@@ -23,7 +23,7 @@ abstract class GridApiTestCase : BasePlatformTestCase() {
     override fun setUp() {
         super.setUp()
         manager = ClaudeSessionManager.getInstance(project)
-        manager.terminalFactory = { _, workDir, name, env -> FakeTerminal(workDir, name, env, shellPath).also { terminals += it; confirms(it) } }
+        manager.terminalFactory = { _, workDir, name, env, seen -> FakeTerminal(workDir, name, env, shellPath, seen = seen).also { terminals += it; confirms(it) } }
         manager.claudeRunning = { true }
         manager.agentControl = true
     }

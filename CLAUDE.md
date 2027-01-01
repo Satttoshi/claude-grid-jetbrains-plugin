@@ -90,7 +90,7 @@ Package `dev.claudegrid`:
 
 ### Terminal API (Reworked Terminal, `@ApiStatus.Experimental`)
 
-Create a tab via `TerminalToolWindowTabsManager.createTabBuilder()...createTab()`, then `detachTab(tab)` and embed `tab.view.component`; send commands with `tab.view.createSendTextBuilder().shouldExecute().send(..)`; watch `tab.view.sessionState` for `Terminated`; dispose via `Disposer.dispose(tab.content)`. The internal fallback `shouldAddToToolWindow(false)` exists but should only be used if detaching misbehaves. Chosen over the classic `TerminalToolWindowManager` / `ShellTerminalWidget` path because Reworked is the default engine in 2026.2.
+Create a tab via `TerminalToolWindowTabsManager.createTabBuilder()...createTab()`, then `detachTab(tab)` and embed `tab.view.component`; send commands with `tab.view.createSendTextBuilder().shouldExecute().send(..)`; watch `tab.view.sessionState` for `Terminated`; dispose via `Disposer.dispose(tab.content)`. By default the platform starts the shell only once the terminal is seen, with the size of its pane. Where nobody sees the panes (`ClaudeSessionManager.panesSeen`: behind the board, tool window closed) it must not wait (`deferSessionStartUntilUiShown(false)`), or the agent never starts; it begins with 80 x 20 then, and since the platform forgets a resize that comes before the shell is there, `tellSizeOnceRunning` repeats it. The internal fallback `shouldAddToToolWindow(false)` exists but should only be used if detaching misbehaves. Chosen over the classic `TerminalToolWindowManager` / `ShellTerminalWidget` path because Reworked is the default engine in 2026.2.
 
 ### Session identity and naming
 

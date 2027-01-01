@@ -12,7 +12,7 @@ class LaunchCommandTest : BasePlatformTestCase() {
     override fun setUp() {
         super.setUp()
         manager = ClaudeSessionManager.getInstance(project)
-        manager.terminalFactory = { _, workDir, name, env -> FakeTerminal(workDir, name, env, shellPath, shellKnown).also { terminals += it } }
+        manager.terminalFactory = { _, workDir, name, env, seen -> FakeTerminal(workDir, name, env, shellPath, shellKnown, seen).also { terminals += it } }
     }
 
     override fun tearDown() {

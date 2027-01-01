@@ -480,7 +480,7 @@ class BoardTasksTest : GridApiTestCase() {
         val before = line("Water")
         sendBack("Water", "The red ones, too")
         val works = manager.terminalFactory
-        manager.terminalFactory = { _, _, _, _ -> error("no terminal") }
+        manager.terminalFactory = { _, _, _, _, _ -> error("no terminal") }
         report(other)
         assertEquals("Auto mode is off: task 1 could not go on. no terminal", autoOff)
         assertEquals("sent" to "The red ones, too", state("Water") to sent("Water").string("message"))
@@ -1150,7 +1150,7 @@ class BoardTasksTest : GridApiTestCase() {
         add("Paint")
         add("Sweep")
         val works = manager.terminalFactory
-        manager.terminalFactory = { _, _, _, _ -> error("no terminal") }
+        manager.terminalFactory = { _, _, _, _, _ -> error("no terminal") }
         auto(true)
         assertEquals(listOf("ready", "ready"), listOf("Paint", "Sweep").map(::state))
         assertFalse(tasks.picture()!!["auto"].asBoolean)
@@ -2076,7 +2076,7 @@ class BoardTasksTest : GridApiTestCase() {
 
     fun `test a task that could not be started is approved again`() {
         approve("Water")
-        manager.terminalFactory = { _, _, _, _ -> error("no terminal") }
+        manager.terminalFactory = { _, _, _, _, _ -> error("no terminal") }
         assertNotNull(ask("start", shown("Water")))
         assertEquals("ready", state("Water"))
         assertTrue(line("Water").startsWith("- [!]"))

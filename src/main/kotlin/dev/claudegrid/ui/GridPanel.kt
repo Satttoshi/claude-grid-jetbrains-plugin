@@ -13,6 +13,7 @@ import com.intellij.util.ui.UIUtil
 import dev.claudegrid.actions.NewSessionAction
 import dev.claudegrid.actions.ShowAllClosedSessionsAction
 import dev.claudegrid.actions.describeClosedSession
+import dev.claudegrid.board.BoardManager
 import dev.claudegrid.session.ClaudeGridListener
 import dev.claudegrid.session.ClaudeSession
 import dev.claudegrid.session.ClaudeSessionManager
@@ -76,7 +77,10 @@ class GridPanel(private val project: Project) : JPanel(BorderLayout()), Disposab
             }
         })
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addPropertyChangeListener("focusOwner", focusListener)
+        // It is on the screen in a moment, unless the board hides it.
+        manager.panesSeen = { !BoardManager.getInstance(project).hidesPanes }
         manager.restoreIfNeeded()
+        manager.panesSeen = { isShowing }
         rebuild()
     }
 
@@ -251,6 +255,7 @@ class GridPanel(private val project: Project) : JPanel(BorderLayout()), Disposab
         manager.focusedSession?.let { panes[it.id] }?.let { it.session.terminal?.preferredFocusableComponent }
 
     override fun dispose() {
+        manager.panesSeen = { false }
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removePropertyChangeListener("focusOwner", focusListener)
         entered = null
         // Detach terminals so the closed editor doesn't hold them; sessions stay alive in the manager.

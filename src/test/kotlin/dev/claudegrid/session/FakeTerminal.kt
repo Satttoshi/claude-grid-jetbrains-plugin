@@ -11,6 +11,8 @@ import javax.swing.JPanel
 class FakeTerminal(
     val workDir: String, val name: String, val env: Map<String, String>, val shellPath: String? = "/bin/zsh",
     private val shellKnown: Boolean = true,
+    /** The real terminal waits for its pane then. */
+    val seen: Boolean = true,
 ) : EmbeddedTerminal {
     override val component: JComponent = JPanel()
     override val preferredFocusableComponent: JComponent get() = component
