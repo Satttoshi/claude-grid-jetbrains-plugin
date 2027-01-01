@@ -81,6 +81,13 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.12.1</h3>
+            <ul>
+              <li>Fixed: with only the task board in view, a task did not start until you switched to the panes, and the board
+                  said that it had not begun yet. Agents now start at once, also while the tool window is closed and when
+                  they go on after a restart of the IDE.</li>
+              <li>Sessions that were open the last time start with the board alone in view as well.</li>
+            </ul>
             <h3>1.12.0</h3>
             <ul>
               <li>New: the task board has a small archive. A click on "... done" at the bottom of the board lists the tasks you
