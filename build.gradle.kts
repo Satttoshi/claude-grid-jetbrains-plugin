@@ -81,6 +81,13 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.12.2</h3>
+            <ul>
+              <li>Fixed: on a Mac, some films on the slides of a task only said "This file cannot be shown", or did so after you
+                  had gone to another slide and back. They play now, also those that agents have already reported.</li>
+              <li>For this, the browser of the IDE decodes films without the hardware of the Mac. The IDE has to be restarted
+                  after an update of the plugin from now on.</li>
+            </ul>
             <h3>1.12.1</h3>
             <ul>
               <li>Fixed: with only the task board in view, a task did not start until you switched to the panes, and the board
