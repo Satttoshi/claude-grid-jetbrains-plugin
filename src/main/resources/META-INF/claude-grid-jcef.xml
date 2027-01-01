@@ -3,5 +3,6 @@
     <extensions defaultExtensionNs="com.intellij">
         <applicationService serviceInterface="dev.claudegrid.board.BoardBrowsers"
                             serviceImplementation="dev.claudegrid.compat.JcefBoardBrowsers"/>
+        <jcef.appRequiredArgumentsProvider implementation="dev.claudegrid.compat.FilmsWithoutHardware" os="mac"/>
     </extensions>
 </idea-plugin>
